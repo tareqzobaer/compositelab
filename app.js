@@ -1,5 +1,12 @@
 'use strict';
 const $=id=>document.getElementById(id), $$=s=>[...document.querySelectorAll(s)];
+// Browsers can keep :focus-visible after a click. Typing in a clicked field is still editing it.
+document.addEventListener('pointerdown',()=>document.documentElement.setAttribute('data-pointer-focus',''),true);
+document.addEventListener('keydown',e=>{
+  if(e.key==='Tab'||!e.target.matches?.('input:read-write')){
+    document.documentElement.removeAttribute('data-pointer-focus');
+  }
+},true);
 function fmt(v,d=3){if(!Number.isFinite(v))return v===Infinity?'∞':'—';if(Math.abs(v)<1e-9)return '0';return v.toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:0})}
 function sci(v){return Math.abs(v)<1e-12?'0':v.toExponential(3)}
 function pageRef(c,p,label){return 'Lecture '+c+' · '+(label||'p. '+p)}
