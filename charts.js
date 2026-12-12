@@ -1,6 +1,131 @@
 'use strict';
 // SVG chart drawing.
-function plot(el,series,xmax,ymax,marker,xlabel){const W=620,H=el.viewBox.baseVal.height,L=52,R=20,T=20,B=40,pw=W-L-R,ph=H-T-B;let svg='';for(let i=0;i<=4;i++){let y=T+ph*i/4,v=ymax*(1-i/4);svg+='<line class="grid" x1="'+L+'" y1="'+y+'" x2="'+(W-R)+'" y2="'+y+'"/><text x="'+(L-9)+'" y="'+(y+4)+'" text-anchor="end">'+fmt(v,1)+'</text>'}for(let i=0;i<=6;i++){let x=L+pw*i/6;svg+='<text x="'+x+'" y="'+(H-17)+'" text-anchor="middle">'+fmt(xmax*i/6,0)+'</text>'}svg+='<line class="axis" x1="'+L+'" y1="'+(T+ph)+'" x2="'+(W-R)+'" y2="'+(T+ph)+'"/>';for(const s of series){const pts=Array.from({length:181},(_,i)=>{const x=xmax*i/180;return [L+pw*x/xmax,T+ph-ph*s.fn(x)/ymax]});svg+='<path class="'+s.cls+'" d="'+pts.map((p,i)=>(i?'L':'M')+p.map(v=>v.toFixed(2)).join(',')).join('')+'"/>'}if(marker!==undefined){const x=L+pw*marker/xmax;svg+='<line x1="'+x+'" y1="'+T+'" x2="'+x+'" y2="'+(T+ph)+'" stroke="#8a9683" stroke-dasharray="4 4"/>';series.forEach(s=>svg+='<circle cx="'+x+'" cy="'+(T+ph-ph*s.fn(marker)/ymax)+'" r="4.5" fill="'+(s.cls==='long'?'#c34e2b':'#256957')+'" stroke="white" stroke-width="2"/>')}svg+='<text x="'+(W-R)+'" y="'+(H-2)+'" text-anchor="end">'+xlabel+'</text>';el.innerHTML=svg}
+// Keep the data in SVG coordinates so a pointer or keyboard selects the same sample.
+const chartTip=document.getElementById('chartTip');
+let inspected=null;
+function hideInspection(){
+  chartTip.hidden=true;
+  if(inspected)inspected.querySelector('.probe')?.remove();
+  inspected=null;
+}
+window.addEventListener('scroll',hideInspection,{passive:true});
+window.addEventListener('resize',hideInspection);
+document.addEventListener('pointerdown',e=>{if(!inspected?.contains(e.target))hideInspection()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')hideInspection()});
+
+const bounded=(x,lo,hi)=>Math.max(lo,Math.min(x,hi));
+function inspectChart(el,count,start,hit,sample,vertical=false){
+  if(inspected===el)hideInspection();
+  let index=start;
+  el.setAttribute('tabindex','0');
+  el.setAttribute('role','slider');
+  el.setAttribute('aria-orientation',vertical?'vertical':'horizontal');
+  el.setAttribute('aria-valuemin','0');
+  el.setAttribute('aria-valuemax',count-1);
+  function read(){
+    const point=sample(index);
+    el.setAttribute('aria-valuenow',index);
+    el.setAttribute('aria-valuetext',point.text.replaceAll('\n',', '));
+    return point;
+  }
+  function show(i){
+    if(!el.firstElementChild||!el.getScreenCTM())return;
+    index=bounded(i,0,count-1);
+    const point=read();
+    hideInspection();
+    inspected=el;
+    const overlay=document.createElementNS('http://www.w3.org/2000/svg','g');
+    overlay.setAttribute('class','probe');
+    overlay.setAttribute('aria-hidden','true');
+    overlay.innerHTML=point.mark;
+    el.append(overlay);
+    const anchor=new DOMPoint(point.x,point.y).matrixTransform(el.getScreenCTM());
+    chartTip.textContent=point.text;
+    chartTip.hidden=false;
+    const w=chartTip.offsetWidth,h=chartTip.offsetHeight;
+    const minY=matchMedia('(max-width:760px)').matches?70:6;
+    const bottom=document.getElementById('resultDock').getBoundingClientRect().top||innerHeight;
+    chartTip.style.left=bounded(anchor.x-w/2,8,innerWidth-w-8)+'px';
+    chartTip.style.top=bounded(anchor.y-h-16<minY?anchor.y+16:anchor.y-h-16,minY,bottom-h-6)+'px';
+  }
+  function pointAt(e){
+    const pos=new DOMPoint(e.clientX,e.clientY).matrixTransform(el.getScreenCTM().inverse());
+    show(hit(pos.x,pos.y));
+  }
+  read();
+  el.onpointermove=e=>{if(e.pointerType!=='touch')pointAt(e)};
+  el.onpointerdown=pointAt;
+  el.onpointerleave=e=>{if(e.pointerType!=='touch'&&inspected===el)hideInspection()};
+  el.onpointercancel=el.onblur=()=>{if(inspected===el)hideInspection()};
+  el.onfocus=()=>show(index);
+  el.onkeydown=e=>{
+    const dir=vertical?1:-1;
+    const keys={ArrowRight:1,ArrowLeft:-1,ArrowDown:dir,ArrowUp:-dir,Home:-count,End:count};
+    if(!Object.hasOwn(keys,e.key))return;
+    e.preventDefault();
+    show(index+keys[e.key]);
+  };
+}
+function clearChart(el){
+  if(inspected===el)hideInspection();
+  el.replaceChildren();
+  for(const attr of ['tabindex','aria-valuemin','aria-valuenow','aria-valuemax','aria-valuetext','aria-orientation'])el.removeAttribute(attr);
+  el.setAttribute('role','img');
+  el.onpointermove=el.onpointerdown=el.onpointerleave=el.onpointercancel=el.onblur=el.onfocus=el.onkeydown=null;
+  plotObserver.unobserve(el);
+  delete el.drawAt;
+}
+
+// Reduce the number of ticks on small screens instead of shrinking the labels.
+const plotObserver=new ResizeObserver(entries=>{
+  for(const {target,contentRect} of entries){
+    const w=Math.round(contentRect.width);
+    if(w&&w!==target.drawnWidth)target.drawAt?.(w);
+  }
+});
+function responsiveChart(el,draw){
+  el.drawAt=width=>{
+    el.drawnWidth=width;
+    draw(bounded(width,290,780));
+  };
+  el.drawAt(el.clientWidth||620);
+  plotObserver.observe(el);
+}
+function plot(el,series,xmax,ymax,marker,xlabel){
+  responsiveChart(el,W=>{
+    const H=260,L=46,R=18,T=18,B=56,pw=W-L-R,ph=H-T-B;
+    const X=x=>L+pw*x/xmax,Y=y=>T+ph-ph*y/ymax;
+    let s='';
+    for(let i=0;i<=4;i++){
+      const v=ymax*i/4,y=Y(v);
+      s+='<line class="grid" x1="'+L+'" y1="'+y+'" x2="'+(W-R)+'" y2="'+y+'"/><text x="'+(L-8)+'" y="'+(y+4)+'" text-anchor="end">'+fmt(v,1)+'</text>';
+    }
+    const ticks=W<380?3:6;
+    for(let i=0;i<=ticks;i++){
+      const v=xmax*i/ticks;
+      s+='<text x="'+X(v)+'" y="'+(H-33)+'" text-anchor="middle">'+fmt(v,2)+'</text>';
+    }
+    s+='<line class="axis" x1="'+L+'" y1="'+Y(0)+'" x2="'+(W-R)+'" y2="'+Y(0)+'"/>';
+    for(const line of series){
+      const pts=Array.from({length:181},(_,i)=>{
+        const x=xmax*i/180;
+        return (i?'L':'M')+X(x).toFixed(2)+','+Y(line.fn(x)).toFixed(2);
+      });
+      s+='<path class="'+line.cls+'" d="'+pts.join('')+'"/>';
+    }
+    const cursor=x=>'<line class="guide" x1="'+X(x)+'" x2="'+X(x)+'" y1="'+T+'" y2="'+Y(0)+'"/>'+
+      series.map(line=>'<circle cx="'+X(x)+'" cy="'+Y(line.fn(x))+'" r="5" fill="var(--'+(line.cls==='long'?'accent':'green')+')" stroke-width="2"/>').join('');
+    s+=cursor(marker)+'<text x="'+(L+pw/2)+'" y="'+(H-6)+'" text-anchor="middle">'+xlabel+'</text>';
+    el.setAttribute('viewBox','0 0 '+W+' '+H);
+    el.innerHTML=s;
+    inspectChart(el,xmax+1,Math.round(marker),x=>Math.round(xmax*(x-L)/pw),x=>{
+      const value=series[0].fn(x);
+      const text=series.length===1?'|θ| = '+x+'°\nEₓ = '+fmt(value,3)+' GPa':
+        'Fiber volume '+x+'%\nE₁ = '+fmt(value,3)+' GPa\nE₂ = '+fmt(series[1].fn(x),3)+' GPa';
+      return {x:X(x),y:Y(value),text,mark:cursor(x)};
+    });
+  });
+}
 function niceTicks(lo,hi,n=5){
   const raw=(hi-lo)/n,mag=10**Math.floor(Math.log10(raw)),f=raw/mag,step=(f<1.5?1:f<3?2:f<7?5:10)*mag,out=[];
   for(let v=Math.ceil(lo/step-1e-9)*step;v<=hi+step*1e-9;v+=step)out.push(Math.abs(v)<step*1e-6?0:v);
@@ -8,18 +133,52 @@ function niceTicks(lo,hi,n=5){
 }
 // Failure boundaries in the local sigma1-sigma2 plane. curves: [{n:1..4,pts}], pt: [sigma1,sigma2] or null.
 function envelopeChart(el,curves,st,pt){
-  const W=620,H=340,L=58,R=18,T=14,B=38,pw=W-L-R,ph=H-T-B;
+  responsiveChart(el,W=>{
+  const H=W<440?300:360,L=67,R=22,T=16,B=56,pw=W-L-R,ph=H-T-B;
   let xmin=-1.12*st.Xc,xmax=1.12*st.Xt,ymin=-1.12*st.Yc,ymax=1.12*st.Yt;
   if(pt){xmin=Math.min(xmin,pt[0]*1.1);xmax=Math.max(xmax,pt[0]*1.1);ymin=Math.min(ymin,pt[1]*1.1);ymax=Math.max(ymax,pt[1]*1.1)}
   const X=v=>(L+pw*(v-xmin)/(xmax-xmin)).toFixed(2),Y=v=>(T+ph*(1-(v-ymin)/(ymax-ymin))).toFixed(2);
   let s='<clipPath id="envclip"><rect x="'+L+'" y="'+T+'" width="'+pw+'" height="'+ph+'"/></clipPath>';
-  niceTicks(ymin,ymax,6).forEach(v=>s+='<line class="grid" x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(v)+'" y2="'+Y(v)+'"/><text x="'+(L-8)+'" y="'+(+Y(v)+4)+'" text-anchor="end">'+fmt(v,0)+'</text>');
-  niceTicks(xmin,xmax,6).forEach(v=>s+='<line class="grid" x1="'+X(v)+'" x2="'+X(v)+'" y1="'+T+'" y2="'+(T+ph)+'"/><text x="'+X(v)+'" y="'+(H-20)+'" text-anchor="middle">'+fmt(v,0)+'</text>');
+  niceTicks(ymin,ymax,6).forEach(v=>s+='<line class="grid" x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(v)+'" y2="'+Y(v)+'"/><text x="'+(L-8)+'" y="'+(+Y(v)+4)+'" text-anchor="end">'+fmt(v,2)+'</text>');
+  niceTicks(xmin,xmax,W<440?3:6).forEach(v=>s+='<line class="grid" x1="'+X(v)+'" x2="'+X(v)+'" y1="'+T+'" y2="'+(T+ph)+'"/><text x="'+X(v)+'" y="'+(H-32)+'" text-anchor="middle">'+fmt(v,2)+'</text>');
   s+='<line class="zero" x1="'+X(0)+'" x2="'+X(0)+'" y1="'+T+'" y2="'+(T+ph)+'"/><line class="zero" x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(0)+'" y2="'+Y(0)+'"/><g clip-path="url(#envclip)">';
   curves.forEach(c=>{if(c.pts)s+='<path class="env env'+c.n+'" d="'+c.pts.map((p,i)=>(i?'L':'M')+X(p[0])+','+Y(p[1])).join('')+'Z"/>'});
   if(pt)s+='<line class="guide" x1="'+X(0)+'" y1="'+Y(0)+'" x2="'+X(pt[0])+'" y2="'+Y(pt[1])+'"/><circle class="pt" cx="'+X(pt[0])+'" cy="'+Y(pt[1])+'" r="5" stroke-width="2"/>';
   s+='</g><text x="'+(W-R)+'" y="'+(H-4)+'" text-anchor="end">σ₁ (MPa)</text><text transform="translate(12 '+(T+ph/2)+') rotate(-90)" text-anchor="middle">σ₂ (MPa)</text>';
+  el.setAttribute('viewBox','0 0 '+W+' '+H);
   el.innerHTML=s;
+  const samples=[{name:'Current stress',v:pt,x:+X(pt[0]),y:+Y(pt[1])}];
+  const labels=['Maximum stress','Maximum strain','Tsai–Hill','Tsai–Wu'];
+  for(const curve of curves){
+    for(const v of curve.pts||[]){
+      const x=+X(v[0]),y=+Y(v[1]);
+      if(x>=L&&x<=W-R&&y>=T&&y<=H-B)samples.push({x,y,name:labels[curve.n-1],v});
+    }
+  }
+  function closest(px,py){
+    let best=0,distance=Infinity;
+    samples.forEach(({x,y},i)=>{
+      const d=(px-x)**2+(py-y)**2;
+      if(d<distance){best=i;distance=d}
+    });
+    return best;
+  }
+  inspectChart(el,samples.length,0,closest,i=>{
+    const {x,y,v,name}=samples[i];
+    return {x,y,text:name+'\nσ₁ = '+fmt(v[0],2)+' MPa\nσ₂ = '+fmt(v[1],2)+' MPa',
+      mark:'<path class="guide" d="M'+L+' '+y+'H'+x+'V'+(H-B)+'"/><circle class="locator" cx="'+x+'" cy="'+y+'" r="5"/>'};
+  });
+  });
+}
+function inspectLayers(el,plies,Y,L,width,label){
+  inspectChart(el,plies.length,0,(_,y)=>{
+    const i=plies.findIndex(p=>y<=Y(p.z1));
+    return i===-1?plies.length-1:i;
+  },i=>{
+    const ply=plies[i],top=Y(ply.z0),bottom=Y(ply.z1);
+    return {x:L+width/2,y:(top+bottom)/2,text:label(ply,i),
+      mark:'<rect class="band" x="'+L+'" y="'+top+'" width="'+width+'" height="'+Math.max(1,bottom-top)+'"/>'};
+  },true);
 }
 // Ply stress through the thickness, drawn like the textbook figures: the thickness axis is vertical (top ply at the top),
 // stress is horizontal, arrows run from the axis to the stress value, the outline jumps at each ply interface, and plies
@@ -54,6 +213,8 @@ function profileChart(el,segs,title){
     '<line class="zax" x1="7" y1="'+(T+12)+'" x2="7" y2="'+(T+44)+'" marker-end="url(#'+mk+')"/><text class="ax" x="12" y="'+(T+34)+'">z</text>';
   s+='<text x="'+L+'" y="'+(H-10)+'" text-anchor="start">'+fmt(-vmax,0)+'</text><text x="'+f(x0)+'" y="'+(H-10)+'" text-anchor="middle">0</text><text x="'+(W-R)+'" y="'+(H-10)+'" text-anchor="end">'+fmt(vmax,0)+'</text>';
   el.classList.add('profig');el.innerHTML=s;
+  el.setAttribute('aria-label',title+' by ply, top to bottom');
+  inspectLayers(el,segs,Y,L,pw,g=>'Ply '+g.n+' · '+title+'\nTop '+fmt(g.v0,3)+' · Bottom '+fmt(g.v1,3)+'\nz = '+fmt(g.z0,4)+' to '+fmt(g.z1,4)+' mm');
 }
 // Slide-style figure: hatched lamina, global x-y axes and local 1-2 axes rotated by theta (degrees, counterclockwise).
 function axesFigure(el,angle){
@@ -66,18 +227,28 @@ function axesFigure(el,angle){
     '<path class="gl" d="M26,'+cy+'H284" marker-end="url(#arrG)"/><path class="gl" d="M'+cx+',206V16" marker-end="url(#arrG)"/>'+
     '<path class="lc" d="M'+cx+','+cy+'L'+P(104,th)+'" marker-end="url(#arrL)"/><path class="lc" d="M'+cx+','+cy+'L'+P(80,th+Math.PI/2)+'" marker-end="url(#arrL)"/>';
   if(Math.abs(angle)>=3)s+='<path class="arc" d="M'+P(44,0)+' A44 44 0 0 '+(angle>0?0:1)+' '+P(44,th)+'" marker-end="url(#arrL)"/>';
-  const t=xy(58,th/2),l1=xy(116,th),l2=xy(93,th+Math.PI/2);
+  const t=xy(62,th/2),l1=xy(119,th),l2=xy(95,th+Math.PI/2);
   s+='<circle class="dot" cx="'+cx+'" cy="'+cy+'" r="2.6"/>';
-  if(Math.abs(angle)>=3)s+='<text x="'+t[0].toFixed(1)+'" y="'+(t[1]+4).toFixed(1)+'" text-anchor="middle">θ</text>';
+  if(Math.abs(angle)>=16)s+='<text x="'+t[0].toFixed(1)+'" y="'+(t[1]+4).toFixed(1)+'" text-anchor="middle">θ</text>';
   s+='<text class="g" x="288" y="'+(cy-6)+'" text-anchor="end">x</text><text class="g" x="'+(cx+8)+'" y="20">y</text>'+
     '<text class="n" x="'+l1[0].toFixed(1)+'" y="'+(l1[1]+4).toFixed(1)+'" text-anchor="middle">1</text><text class="n" x="'+l2[0].toFixed(1)+'" y="'+(l2[1]+4).toFixed(1)+'" text-anchor="middle">2</text>';
   el.innerHTML=s;
+  el.setAttribute('aria-label','Ply angle '+angle+' degrees. Axis 1 follows the fibers and axis 2 runs across them.');
+  inspectChart(el,3,0,(x,y)=>{
+    const a=Math.atan2(cy-y,x-cx)-th;
+    if(Math.hypot(x-cx,y-cy)<46)return 0;
+    return Math.cos(a)>Math.sin(a)?1:2;
+  },i=>{
+    const [x,y]=[t,l1,l2][i];
+    const text=['θ = '+angle+'° relative to x','Axis 1 · along the fibers\nθ = '+angle+'°','Axis 2 · across the fibers\nθ + 90° = '+(angle+90)+'°'][i];
+    return {x,y,text,mark:i?'<path class="highlightAxis" d="M'+cx+' '+cy+'L'+x+' '+y+'"/>':'<circle class="locator" cx="'+cx+'" cy="'+cy+'" r="5"/>'};
+  });
 }
 // Side cross-section of the laminate, after the lecture 9 slide "Laminated plate geometry and ply numbering system".
 // Plies are numbered top to bottom, z points down from the middle surface, z_k is the lower face of ply k.
 function sideFigure(el,plies,r,first){
   // Ply heights are drawn in proportion to their thickness; the overall height depends only on the ply count.
-  const N=plies.length,avg=N<=8?40:N<=16?26:Math.max(7,Math.floor(330/N)),top=34,L=150,Wb=200,W=450,body=N*avg,H=top*2+body,mid=top+body/2,h=r.h,R=L+Wb,
+  const N=plies.length,avg=N<=8?36:N<=16?27:Math.max(7,Math.floor(440/N)),top=36,L=58,Wb=180,W=358,body=Math.max(112,N*avg),H=top*2+body,mid=top+body/2,h=r.h,R=L+Wb,
     zk=k=>k<N?r.plies[k].z0:r.plies[N-1].z1,Y=z=>top+body*(z+h/2)/h,yk=k=>Y(zk(k)),sub=(k,v)=>'z<tspan class="sub" dy="3">'+k+'</tspan><tspan dy="-3"> = '+v+'</tspan>';
   let s='<defs><marker id="dimarr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse"><path class="ml" d="M0 0L7 3.5 0 7Z"/></marker></defs>';
   plies.forEach((pl,i)=>{
@@ -92,30 +263,29 @@ function sideFigure(el,plies,r,first){
   s+='<rect class="bodyline" x="'+L+'" y="'+top+'" width="'+Wb+'" height="'+body+'"/>';
   plies.forEach((pl,i)=>{
     const ph=yk(i+1)-yk(i);
-    if(ph<11)return;
-    const t=(i+1)+' · '+pl.a+'°'+(pl.mat?' '+MAT_SHORT[pl.mat]:''),y=yk(i)+ph/2,small=ph<18,pw=t.length*(small?5:6.2)+8,pH=small?ph-2:16;
-    s+='<rect class="pill" x="'+(L+5)+'" y="'+(y-pH/2)+'" width="'+pw+'" height="'+pH+'" rx="2"/><text'+(small?' style="font-size:9px"':'')+' x="'+(L+9)+'" y="'+(y+(small?3:4))+'">'+t+'</text>';
+    if(ph<16)return;
+    const t=(i+1)+' · '+pl.a+'°'+(pl.mat?' '+MAT_SHORT[pl.mat]:''),y=yk(i)+ph/2,small=ph<21,pw=Math.min(Wb-8,t.length*(small?7:8)+10),pH=small?ph-2:20;
+    s+='<rect class="pill" x="'+(L+5)+'" y="'+(y-pH/2)+'" width="'+pw+'" height="'+pH+'" rx="2"/><text'+(small?' style="font-size:13px"':'')+' x="'+(L+9)+'" y="'+(y+5)+'">'+t+'</text>';
   });
-  // middle surface: dashed datum line, named in the left margin outside the block (one word above the line, one below)
-  s+='<line class="midl" x1="58" x2="'+(R+4)+'" y1="'+mid+'" y2="'+mid+'"/><text class="mid" x="'+(L-8)+'" y="'+(mid-5)+'" text-anchor="end">Middle</text><text class="mid" x="'+(L-8)+'" y="'+(mid+13)+'" text-anchor="end">surface</text>';
-  // coordinate axes with the origin at the middle of the block, on the middle surface: x to the right, z down
-  const cx=L+Wb/2,zl=Math.max(10,Math.min(40,body/2-6));
-  s+='<line class="gz" x1="'+cx+'" y1="'+mid+'" x2="'+(cx+44)+'" y2="'+mid+'" marker-end="url(#dimarr)"/><line class="gz" x1="'+cx+'" y1="'+mid+'" x2="'+cx+'" y2="'+(mid+zl)+'" marker-end="url(#dimarr)"/><circle class="origin" cx="'+cx+'" cy="'+mid+'" r="2.6"/>'+
-    '<text class="ax" x="'+(cx+49)+'" y="'+(mid+4)+'">x</text><text class="ax" x="'+(cx+6)+'" y="'+(mid+zl)+'">z</text>';
-  // thickness dimensions on the left
-  const d1=26,d2=64,tk=(h<1?h.toFixed(3):h.toFixed(2)).replace(/\.?0+$/,'');
-  s+='<line class="ext" x1="'+(d1-6)+'" x2="'+L+'" y1="'+top+'" y2="'+top+'"/><line class="ext" x1="'+(d1-6)+'" x2="'+L+'" y1="'+(top+body)+'" y2="'+(top+body)+'"/>'+
-    '<line class="dim" x1="'+d1+'" y1="'+top+'" x2="'+d1+'" y2="'+(top+body)+'" marker-start="url(#dimarr)" marker-end="url(#dimarr)"/>'+
-    '<text class="ax" transform="translate(16 '+mid+') rotate(-90)" text-anchor="middle">t = '+tk+' mm</text>'+
-    '<line class="dim" x1="'+d2+'" y1="'+top+'" x2="'+d2+'" y2="'+mid+'" marker-start="url(#dimarr)" marker-end="url(#dimarr)"/><line class="dim" x1="'+d2+'" y1="'+mid+'" x2="'+d2+'" y2="'+(top+body)+'" marker-start="url(#dimarr)" marker-end="url(#dimarr)"/>'+
-    '<text class="ax" x="'+(d2+5)+'" y="'+(top+body/4+4)+'">t/2</text><text class="ax" x="'+(d2+5)+'" y="'+(top+body*3/4+4)+'">t/2</text>';
-  // z_k on the right
-  const step=Math.ceil(N/10);
+  // Keep the dimension line outside the plies, even for a very thin center ply.
+  const lower=top+body;
+  s+='<line class="midl" x1="'+(L-6)+'" x2="'+(R+4)+'" y1="'+mid+'" y2="'+mid+'"/>'+
+    '<path class="ext" d="M25 '+top+'H'+L+'M25 '+lower+'H'+L+'"/>'+
+    '<line class="dim" x1="32" x2="32" y1="'+top+'" y2="'+lower+'" marker-start="url(#dimarr)" marker-end="url(#dimarr)"/>'+
+    '<text transform="translate(19 '+mid+') rotate(-90)" text-anchor="middle">t = '+fmt(h,4)+' mm</text>';
+  let previous=-Infinity;
   for(let k=0;k<=N;k++){
-    if(k%step&&k!==N)continue;
     const y=yk(k);
-    s+='<line class="ext" x1="'+R+'" x2="'+(R+10)+'" y1="'+y+'" y2="'+y+'"/><text x="'+(R+14)+'" y="'+(y+4)+'">'+sub(k,fmt(zk(k),3))+'</text>';
+    s+='<line class="ext" x1="'+R+'" x2="'+(R+8)+'" y1="'+y+'" y2="'+y+'"/>';
+    if(k!==N&&(y-previous<21||lower-y<21))continue;
+    previous=y;
+    s+='<text x="'+(R+13)+'" y="'+(y+5)+'">'+sub(k,fmt(zk(k),4))+'</text>';
   }
-  s+='<text class="note" x="'+(L+Wb/2)+'" y="16" text-anchor="middle">Top ply (1)</text><text class="note" x="'+(L+Wb/2)+'" y="'+(H-8)+'" text-anchor="middle">Bottom ply ('+N+')</text>';
-  el.innerHTML='<svg class="chart sidefig" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Side view of the laminate showing ply numbers, the middle surface, thickness and z coordinates">'+s+'</svg>';
+  s+='<text x="'+L+'" y="21">Top surface</text><text x="'+(R+13)+'" y="21">z (mm) ↓</text>'+
+    '<text x="'+L+'" y="'+(lower+24)+'">Bottom surface</text>';
+  el.innerHTML='<svg class="chart sidefig" viewBox="0 0 '+W+' '+H+'" aria-label="Ply thicknesses and z coordinates from the midplane">'+s+'</svg>';
+  inspectLayers(el.querySelector('svg'),r.plies,Y,L,Wb,(p,i)=>{
+    const material=names[p.mat||$('stackMaterial').value]||'Shared lamina';
+    return 'Ply '+(i+1)+' · '+p.a+'° · '+material+'\nThickness '+fmt(p.z1-p.z0,5)+' mm\nz = '+fmt(p.z0,5)+' to '+fmt(p.z1,5)+' mm';
+  });
 }
