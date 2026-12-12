@@ -46,8 +46,12 @@ for(const button of viewButtons){
 $('sectionSelect').onchange=e=>showView(e.target.value);
 $$('[data-go]').forEach(b=>b.onclick=()=>showView(b.dataset.go));
 
-function showView(id,scroll=true){
+function showView(id,scroll=true,origin=null){
   if(!$(id)?.classList.contains('view'))id='overview';
+  if(!origin&&lectureOrigin&&['lamina','failure'].includes(id)&&['lamina','failure'].includes(activeView)){
+    origin=lectureOrigin;
+  }
+  showLectureReturn(origin);
   activeView=id;
   hideInspection();
   $$('.view').forEach(v=>v.classList.toggle('active',v.id===id));
@@ -60,7 +64,7 @@ function showView(id,scroll=true){
   $('sectionSelect').value=id;
   $('breadcrumb').textContent=$(id).getAttribute('aria-label');
   if(location.hash!=='#'+id){
-    try{history.replaceState(null,'','#'+id)}catch{}
+    try{history.replaceState(origin?{fromLecture:origin}:null,'','#'+id)}catch{}
   }
   if(id==='failure')updateFailure();
   if(id==='laminate')updateStack();
@@ -116,9 +120,99 @@ chapters.forEach((chapter,i)=>{
   $('chapterSelect').add(new Option(String(i+1).padStart(2,'0')+' · '+chapter.title,i));
 });
 $('chapterSelect').onchange=e=>{chapterIndex=Number(e.target.value);renderChapter()};
+// Store the position of the source action before replacing the visible view.
+// Opening a tool only navigates. Only an explicit problem choice changes inputs.
+let lectureOrigin=null;
+function showLectureReturn(origin){
+  lectureOrigin=origin;
+  $('lectureReturn').hidden=!origin;
+  if(!origin)return;
+  $('backToLecture').querySelector('span').textContent='Back to Lecture '+origin.lecture;
+  $('returnTopic').textContent=origin.title;
+}
+function openTopic(button){
+  const lecture=chapterIndex+1, topic=button.closest('[data-slide]');
+  const slide=Number(topic.dataset.slide),[tool,number]=topicTools[lecture][slide];
+  const solve=button.dataset.action==='solve';
+  const origin={lecture,slide,title:topic.querySelector('h3').textContent,solve,
+    scroll:window.scrollY,width:window.innerWidth,height:window.innerHeight};
+  if(solve){
+    const index=PROBLEMS.findIndex(p=>p.tool===tool&&p.lec===lecture&&p.num===number);
+    if(index<0)return;
+    selectProblem(tool,String(index));
+  }
+  // Native Back and Forward should never reapply a problem over a student's edits.
+  try{
+    history.replaceState({reading:origin},'','#learn');
+    history.pushState({fromLecture:origin},'','#'+tool);
+  }catch{} // The in-page return button also works when History is unavailable.
+  showView(tool,true,origin);
+}
+function restoreReading(origin){
+  if(chapterIndex!==origin.lecture-1){
+    chapterIndex=origin.lecture-1;
+    renderChapter();
+    typeset();
+  }
+  showView('learn',false);
+  const topic=$('chapterBody').querySelector('[data-slide="'+origin.slide+'"]');
+  const button=topic?.querySelector('[data-action="'+(origin.solve?'solve':'try')+'"]');
+  button?.focus({preventScroll:true});
+  if(topic&&(origin.width!==window.innerWidth||origin.height!==window.innerHeight)){
+    topic.scrollIntoView({block:'center',behavior:'instant'});
+  }else{
+    window.scrollTo({top:origin.scroll,behavior:'instant'});
+  }
+}
+$('backToLecture').onclick=()=>{
+  if(history.state?.fromLecture)history.back();
+  else if(lectureOrigin)restoreReading(lectureOrigin);
+};
+$('chapterBody').addEventListener('click',event=>{
+  const action=event.target.closest('button[data-action]');
+  if(action)openTopic(action);
+});
+function renderTopic([title,description,slide]){
+  const lecture=chapterIndex+1;
+  const [tool,number]=topicTools[lecture]?.[slide]||[];
+  let links='';
+  if(tool){
+    const name=$(tool).getAttribute('aria-label');
+    const arrow='<svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg>';
+    links='<div class="topicActions" role="group" aria-label="'+title+'">'+
+      '<button type="button" data-action="try">Try in '+name+arrow+'</button>'+
+      (number?'<button type="button" data-action="solve">Solve Problem '+number+arrow+'</button>':'')+
+      '</div>';
+  }
+  return '<div class="topic" data-slide="'+slide+'"><h3>'+title+'</h3><p>'+description+
+    '</p><div class="topicFoot"><div class="source">'+pageRef(lecture,slide)+'</div>'+links+'</div></div>';
+}
 function renderChapter(){
   $('chapterSelect').value=chapterIndex;
-  const c=chapters[chapterIndex];$('chapterList').innerHTML=chapters.map((c,i)=>'<button class="'+(i===chapterIndex?'selected':'')+'" data-chapter="'+i+'" aria-pressed="'+(i===chapterIndex)+'"><span>'+String(i+1).padStart(2,'0')+'</span>'+c.title+'</button>').join('');$$('[data-chapter]').forEach(b=>b.onclick=()=>{chapterIndex=+b.dataset.chapter;renderChapter();$('chapterList').children[chapterIndex].focus({preventScroll:true})});$('chapterBody').innerHTML='<div class="chapterHead"><div><div class="eyebrow">LECTURE '+(chapterIndex+1)+' · '+c.pages+' PAGES</div><h2>'+c.title+'</h2></div><span class="chapterNum">'+String(chapterIndex+1).padStart(2,'0')+'</span></div>'+c.topics.map(t=>'<div class="topic"><h3>'+t[0]+'</h3><p>'+t[1]+'</p><div class="source">'+pageRef(chapterIndex+1,t[2])+'</div></div>').join('')+(chapterIndex===2?'<div class="fieldsep"><label>Manufacturing process<select id="processSelect">'+processes.map((p,i)=>'<option value="'+i+'">'+p[0]+' · '+p[1]+'</option>').join('')+'</select></label><div id="processBody"></div></div>':'');if(chapterIndex===2){$('processSelect').onchange=renderProcess;renderProcess()}}
+  const c=chapters[chapterIndex];
+  $('chapterList').innerHTML=chapters.map((chapter,i)=>
+    '<button class="'+(i===chapterIndex?'selected':'')+'" data-chapter="'+i+'" aria-pressed="'+(i===chapterIndex)+'">'+
+    '<span>'+String(i+1).padStart(2,'0')+'</span>'+chapter.title+'</button>').join('');
+  $$('[data-chapter]').forEach(b=>b.onclick=()=>{
+    chapterIndex=+b.dataset.chapter;
+    renderChapter();
+    $('chapterList').children[chapterIndex].focus({preventScroll:true});
+  });
+  const head='<div class="chapterHead"><div><div class="eyebrow">LECTURE '+(chapterIndex+1)+' · '+c.pages+
+    ' PAGES</div><h2>'+c.title+'</h2></div><span class="chapterNum">'+String(chapterIndex+1).padStart(2,'0')+'</span></div>';
+  const processesMenu=chapterIndex===2?
+    '<div class="fieldsep"><label>Manufacturing process<select id="processSelect">'+
+    processes.map((p,i)=>'<option value="'+i+'">'+p[0]+' · '+p[1]+'</option>').join('')+
+    '</select></label><div id="processBody"></div></div>':'';
+  $('chapterBody').innerHTML=head+c.topics.map(renderTopic).join('')+processesMenu;
+  $('learn').querySelector('.heading p').textContent=topicTools[chapterIndex+1]?
+    '“Try” keeps your current inputs. “Solve Problem” loads the values from the slides, including any shared material and load settings.':
+    'Choose a lecture to see its main topics. The page numbers refer to slides in that lecture.';
+  if(chapterIndex===2){
+    $('processSelect').onchange=renderProcess;
+    renderProcess();
+  }
+}
 function renderProcess(){const p=processes[+$('processSelect').value];$('processBody').innerHTML='<div class="steps">'+p[3].map((s,i)=>(i+1)+'. '+s).join('<br>')+'</div><p class="help">'+p[4]+'</p><div class="source">'+pageRef(3,p[2])+'</div>'}
 $('microFields').innerHTML=Object.entries(microDefaults).map(([k,v])=>field('m_'+k,microLabels[k],v,k.startsWith('nu')?'.01':'.001',k.startsWith('nu')?'-.99':k==='af'||k==='am'?'':'.001',k.startsWith('nu')?'.499':'')).join('');
 function updateMicro(){try{const c={};for(const k in microDefaults)c[k]=number('m_'+k);const v=number('vf')/100,xi=number('xi'),mass=number('mass'),model=$('microModel').value,r=microCalc(c,v,model,xi);$('vfOut').textContent=fmt(v*100,0)+'%';$('microMetrics').innerHTML=metric('Longitudinal E₁',fmt(r.E1,2),'GPa',true)+metric('Transverse E₂',fmt(r.E2,2),'GPa')+metric('Composite density',fmt(r.rho,0),'kg/m³');plot($('microChart'),[{cls:'long',fn:x=>microCalc(c,x/100,model,xi).E1},{cls:'trans',fn:x=>microCalc(c,x/100,model,xi).E2}],90,Math.ceil(Math.max(c.Ef,c.Em)/10)*10,v*100,'Fiber volume fraction (%)');$('microInsight').textContent='Fibers occupy '+fmt(v*100,1)+'% of the ply volume and carry '+fmt(r.load*100,1)+'% of the axial load.'+(v>Math.PI/4?' This volume fraction exceeds the limit for a square array of circular fibers.':'');let rows=[['G₁₂ · inverse rule of mixtures',fmt(r.G,3)+' GPa'],['Major Poisson’s ratio ν₁₂',fmt(r.nu,4)],['Minor Poisson’s ratio ν₂₁',fmt(r.nu*r.E2/r.E1,4)],['Fiber / matrix mass fractions',fmt(r.wf*100,2)+'% / '+fmt((1-r.wf)*100,2)+'%'],['Composite volume',fmt(mass/r.rho*1e6,2)+' cm³'],['Fiber / matrix mass',fmt(mass*r.wf,3)+' / '+fmt(mass*(1-r.wf),3)+' kg'],['Fiber / matrix volume',fmt(mass/r.rho*v*1e6,2)+' / '+fmt(mass/r.rho*(1-v)*1e6,2)+' cm³'],['Thermal expansion α₁ / α₂',fmt(r.a1,3)+' / '+fmt(r.a2,3)+' μstrain/°C']];if($('rhomeasured').value!==''){const rm=number('rhomeasured');if(rm>r.rho)throw new Error('The measured density exceeds the calculated void-free density. Check both constituent densities and the fiber volume fraction.');rows.push(['Estimated void volume fraction',fmt((1-rm/r.rho)*100,2)+'%'])}$('microTable').innerHTML=rows.map(x=>tableRow(...x)).join('');const ef=c.sf/(c.Ef*1000),em=c.sm/(c.Em*1000),b=c.Em*1000*ef,den=c.sf-b,branch=c.sf*v+b*(1-v),matrix=c.sm*(1-v);if(ef>=em){$('tensileResults').innerHTML='<div class="notice warn">The model requires the fibers to break before the matrix. The failure strains are '+fmt(ef*100,3)+'% for the fibers and '+fmt(em*100,3)+'% for the matrix.</div>'}else{const vmin=(c.sm-b)/(den+c.sm),vcrit=(c.sm-b)/den;$('tensileResults').innerHTML='<div class="metrics">'+metric('Stress at fiber fracture',fmt(branch,2),'MPa',true)+metric('Minimum V<sub>f</sub>',fmt(vmin*100,2),'by volume (%)')+metric('Critical V<sub>f</sub>',fmt(vcrit*100,2),'by volume (%)')+'</div><p class="resultText">The fibers break at <b>'+fmt(ef*100,3)+'%</b> strain and the matrix at <b>'+fmt(em*100,3)+'%</b>. After fiber fracture, the remaining matrix can sustain <b>'+fmt(matrix,2)+' MPa</b> over the original area. '+(matrix>branch?'The matrix can carry additional load after the fibers break.':'The peak load occurs at first fiber fracture.')+'</p><div class="formula">$$'+EQ.tensile+'$$</div>'}setWork('microWork',()=>stepsMicro(c,v,model,xi,r));$('microError').textContent=''}catch(e){$('microError').textContent=e.message;clearWork('microWork');$('microMetrics').innerHTML='';clearChart($('microChart'));$('microTable').innerHTML='';$('microInsight').textContent='Correct the input error to update the estimates.';$('tensileResults').innerHTML=''}}
@@ -237,12 +331,19 @@ function updateStack(){try{
 function stackEnvPreset(){const p=presets[$('stackMaterial').value];if(p){['a1','a2','b1','b2'].forEach((k,i)=>$(['alpha1','alpha2','beta1','beta2'][i]).value=p[k])}updateStack()}
 $$('#laminate input').forEach(e=>e.oninput=updateStack);$('stackMaterial').onchange=stackEnvPreset;$('fpfCriterion').onchange=updateStack;$$('[data-stack]').forEach(b=>b.onclick=()=>{$('sequence').value=b.dataset.stack;clearPlyThickness();if(b.dataset.t)$('plyThickness').value=b.dataset.t;if(b.dataset.mat){$('stackMaterial').value=b.dataset.mat;stackEnvPreset()}else updateStack()});$('stackSource').innerHTML=pageRef(9,22,'A, B, D equations · pp. 22–23')+'<br>'+pageRef(9,28,'Special laminates · pp. 28–29')+'<br>'+pageRef(9,38,'Environmental resultants · pp. 38–40');
 $('glossarySearch').oninput=renderGlossary;
-renderChapter();renderGlossary();updateMicro();updateAll();updateStack();showView(location.hash.slice(1)||'overview',false);window.addEventListener('hashchange',()=>showView(location.hash.slice(1),false));
+renderChapter();renderGlossary();updateMicro();updateAll();updateStack();
+function showLocation(){
+  const id=location.hash.slice(1)||'overview';
+  if(id==='learn'&&history.state?.reading)restoreReading(history.state.reading);
+  else showView(id,false,history.state?.fromLecture);
+}
 (()=>{const root=document.documentElement,sys=matchMedia('(prefers-color-scheme: dark)'),now=()=>root.dataset.theme||(sys.matches?'dark':'light');
 $('mobileTheme').onclick=$('themeBtn').onclick=()=>{const next=now()==='dark'?'light':'dark';root.dataset.theme=next;try{localStorage.setItem('compositeLabTheme',next)}catch{}}})();
 $$('[data-frame]').forEach(b=>b.onclick=()=>{profileFrame=b.dataset.frame;$$('[data-frame]').forEach(x=>{x.classList.toggle('selected',x===b);x.setAttribute('aria-pressed',String(x===b))});updateStack()});
 $$('details.working').forEach(d=>d.addEventListener('toggle',()=>{if(d.open&&WORK[d.id])d.lastElementChild.innerHTML=WORK[d.id]()}));
 $$('[data-eq]').forEach(e=>{e.textContent='$$'+EQ[e.dataset.eq]+'$$'});
 const typeset=()=>{try{renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],throwOnError:false})}catch(e){}};
+showLocation();
+window.addEventListener('hashchange',showLocation);
 let typesetTimer=0;new MutationObserver(records=>{if(records.every(r=>r.target instanceof SVGElement||r.target.id==="chartTip"))return;clearTimeout(typesetTimer);typesetTimer=setTimeout(typeset,0)}).observe(document.body,{childList:true,subtree:true,characterData:true});typeset();
 window.CompositeLab={presets,firstPlyFailure,envelopePoints,plyStress,microCalc,qmatrix,qbar,localStress,localStrain,expansion,laminateCalc,failureCalc,parseSequence,solve,inverse};

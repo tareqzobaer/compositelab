@@ -53,6 +53,15 @@ const chapters=[
 ['Temperature and moisture','Calculate the free strain in each ply, then use its transformed stiffness to obtain the equivalent forces and moments per unit width. Add these to the mechanical loads before solving for the midplane strain $\\varepsilon^0$ and curvature $\\kappa$.',37],
 ['First-ply failure and the limits of CLT','The first ply to reach a failure criterion sets the first-ply failure load. Estimating the remaining capacity requires a model for how damage changes the stiffness. CLT also omits the interlaminar stresses that can cause delamination near free edges.',44]]}
 ];
+// Lecture and topic slide -> calculator and, when applicable, the lecture's problem number.
+// These numbers match the slides, independent of the order of entries in PROBLEMS.
+const topicTools={
+  5:{7:['lamina',1],15:['lamina',2],23:['lamina']},
+  6:{9:['failure',1],21:['failure',5],28:['failure',6],35:['laminate',7]},
+  7:{5:['micro',1],16:['micro',3],21:['micro',2],39:['micro',6]},
+  8:{3:['micro',1],13:['micro',2]},
+  9:{22:['laminate',4],28:['laminate'],37:['laminate',5],44:['laminate']}
+};
 const processes=[
 ['Hand lay-up','PMC',6,['Apply a release layer to the mold','Lay the dry reinforcement in the mold and wet it with resin','Roll out trapped air and repeat for each layer','Cure the laminate'],'Simple tooling keeps costs low for large parts. The surface against the mold takes its finish, while the finish on the exposed side depends on the operator.'],
 ['Spray-up','PMC',8,['Feed continuous roving into a chopper gun','Spray the chopped fibers and resin onto the mold','Compact the layers with rollers','Cure the part'],'Boat hulls and shower units are typical applications. The fibers land in random directions, and the operator controls how much material builds up in each area.'],

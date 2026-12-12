@@ -114,7 +114,7 @@ function plot(el,series,xmax,ymax,marker,xlabel){
       s+='<path class="'+line.cls+'" d="'+pts.join('')+'"/>';
     }
     const cursor=x=>'<line class="guide" x1="'+X(x)+'" x2="'+X(x)+'" y1="'+T+'" y2="'+Y(0)+'"/>'+
-      series.map(line=>'<circle cx="'+X(x)+'" cy="'+Y(line.fn(x))+'" r="5" fill="var(--'+(line.cls==='long'?'accent':'green')+')" stroke-width="2"/>').join('');
+      series.map(line=>'<circle cx="'+X(x)+'" cy="'+Y(line.fn(x))+'" r="5" fill="var(--'+(line.cls==='long'?'accent':'c2')+')" stroke-width="2"/>').join('');
     s+=cursor(marker)+'<text x="'+(L+pw/2)+'" y="'+(H-6)+'" text-anchor="middle">'+xlabel+'</text>';
     el.setAttribute('viewBox','0 0 '+W+' '+H);
     el.innerHTML=s;
