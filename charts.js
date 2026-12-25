@@ -83,10 +83,10 @@ const plotObserver=new ResizeObserver(entries=>{
     if(w&&w!==target.drawnWidth)target.drawAt?.(w);
   }
 });
-function responsiveChart(el,draw){
+function responsiveChart(el,draw,min=290){
   el.drawAt=width=>{
     el.drawnWidth=width;
-    draw(bounded(width,290,780));
+    draw(bounded(width,min,780));
   };
   el.drawAt(el.clientWidth||620);
   plotObserver.observe(el);
@@ -184,7 +184,9 @@ function inspectLayers(el,plies,Y,L,width,label){
 // stress is horizontal, arrows run from the axis to the stress value, the outline jumps at each ply interface, and plies
 // are numbered in circles. segs: [{n, z0, z1, v0, v1}]. Tension is filled warm and compression cool, split where the stress changes sign. The x axis lies on the middle surface.
 function profileChart(el,segs,title){
-  const W=220,H=250,L=42,R=26,T=26,B=28,pw=W-L-R,phh=H-T-B,zmin=segs[0].z0,zmax=segs[segs.length-1].z1,mk='parr-'+el.id;
+  el.classList.add('profig');
+  responsiveChart(el,W=>{
+  const H=Math.round(W*250/220),L=42,R=26,T=26,B=28,pw=W-L-R,phh=H-T-B,zmin=segs[0].z0,zmax=segs[segs.length-1].z1,mk='parr-'+el.id;
   let vmax=Math.max(...segs.flatMap(g=>[Math.abs(g.v0),Math.abs(g.v1)]));if(vmax<1e-9)vmax=1;vmax*=1.1;
   const x0=L+pw/2,X=v=>L+pw*(v+vmax)/(2*vmax),Y=z=>T+phh*(z-zmin)/(zmax-zmin),f=v=>v.toFixed(1);
   let s='<defs><marker id="'+mk+'" markerUnits="userSpaceOnUse" markerWidth="5" markerHeight="5" refX="4.4" refY="2.5" orient="auto"><path class="mh" d="M0 .6L4.4 2.5 0 4.4"/></marker></defs><text class="title" x="'+L+'" y="14">'+title+'</text>';
@@ -212,9 +214,11 @@ function profileChart(el,segs,title){
   s+='<text x="'+(L-5)+'" y="'+(T+4)+'" text-anchor="end">'+fmt(zmin,2)+'</text><text x="'+(L-5)+'" y="'+(T+phh+4)+'" text-anchor="end">'+fmt(zmax,2)+'</text><text x="'+(L-5)+'" y="'+f(ym+4)+'" text-anchor="end">0</text>'+
     '<line class="zax" x1="7" y1="'+(T+12)+'" x2="7" y2="'+(T+44)+'" marker-end="url(#'+mk+')"/><text class="ax" x="12" y="'+(T+34)+'">z</text>';
   s+='<text x="'+L+'" y="'+(H-10)+'" text-anchor="start">'+fmt(-vmax,0)+'</text><text x="'+f(x0)+'" y="'+(H-10)+'" text-anchor="middle">0</text><text x="'+(W-R)+'" y="'+(H-10)+'" text-anchor="end">'+fmt(vmax,0)+'</text>';
-  el.classList.add('profig');el.innerHTML=s;
+  el.setAttribute('viewBox','0 0 '+W+' '+H);
+  el.innerHTML=s;
   el.setAttribute('aria-label',title+' by ply, top to bottom');
   inspectLayers(el,segs,Y,L,pw,g=>'Ply '+g.n+' · '+title+'\nTop '+fmt(g.v0,3)+' · Bottom '+fmt(g.v1,3)+'\nz = '+fmt(g.z0,4)+' to '+fmt(g.z1,4)+' mm');
+  },180);
 }
 // Slide-style figure: hatched lamina, global x-y axes and local 1-2 axes rotated by theta (degrees, counterclockwise).
 function axesFigure(el,angle){
