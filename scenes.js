@@ -653,8 +653,7 @@ function hotPressing({step,p,t,on,smooth}){
     const hot=on(4,.12,.3)*(1-on(4,.68,.76));
     o+=heat(74,276,32,3,t,hot)+heat(304,276,32,3,t+1,hot);
     if(lower>=1&&press<1)o+=line('onDark',205,face-112,205,face-34)+shape('onDarkHead',[[205,face-22],[198,face-36],[212,face-36]]);
-    o+=label(322,40,'Pressure',250,face-100,'start')+words(205,312,'Fiber/glass example\n800–925 °C')+
-      words(458,78,'Slide text','middle','small')+words(458,106,'Above 1000 °C  ·  7–14 MPa','middle','minor');
+    o+=label(322,40,'Pressure · 7–14 MPa',250,face-100,'start')+words(205,312,'Hot pressing\n800–925 °C');
     const done=on(4,.74,.84);
     if(done>0){
       let part=arrow(316,200,352,200)+slab('cured',374,186,130,84,72,52);
