@@ -213,10 +213,9 @@ function renderChapter(){
   }
 }
 function renderProcess(event){
-  const [name,,page,steps,note,scene,after]=processes[+$('processSelect').value];
+  const [name,,page,steps,note,scene]=processes[+$('processSelect').value];
   $('processBody').innerHTML='<div id="processPlayer" class="player"></div>'+
-    (after?'<div class="steps">Lay-up and autoclave cure<br>'+after.map((s,i)=>(i+1)+'. '+s).join('<br>')+'</div>':'')+
-    '<p class="help">'+note+'</p><div class="source">'+pageRef(3,page)+'</div>';
+    '<p class="help">'+note+'</p><div class="source">'+pageRef(3,page,typeof page==='string'?'pp. '+page:null)+'</div>';
   // Play when the reader picks a process, not when the lecture opens.
   processPlayer($('processPlayer'),name,steps,SCENES[scene],!!event);
 }

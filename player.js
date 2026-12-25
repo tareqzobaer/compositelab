@@ -6,8 +6,7 @@ function processPlayer(host,name,steps,scene,autoplay){
   cancelAnimationFrame(playerFrame);
   const {seconds,height,draw}=scene,total=seconds.reduce((a,b)=>a+b,0);
   const starts=seconds.map((_,i)=>seconds.slice(0,i).reduce((a,b)=>a+b,0));
-  // Just before the next step begins, so a pause shows the finished step.
-  const endOf=i=>i===steps.length-1?total:starts[i+1]-.001;
+  const endOf=i=>starts[i+1]??total;
   const icon=id=>'<svg class="icon" aria-hidden="true"><use href="#icon-'+id+'"/></svg>';
   host.innerHTML='<div class="playerStage"><svg class="scene" viewBox="0 0 600 '+height+'" role="img"></svg>'+
     '<div class="playerBar"><button type="button" class="primary playerToggle"></button>'+
@@ -18,8 +17,9 @@ function processPlayer(host,name,steps,scene,autoplay){
     '<ol class="playerSteps" aria-label="'+name+' steps">'+steps.map((s,i)=>'<li><button type="button"><span>'+(i+1)+'</span>'+s+'</button></li>').join('')+'</ol>';
   const find=q=>host.querySelector(q),svg=find('.scene'),toggle=find('.playerToggle'),range=find('[type=range]');
   const buttons=[...host.querySelectorAll('.playerSteps button')];
-  let time=0,playing=false,last=0,shown=-1;
-  const stepAt=()=>{let i=steps.length-1;while(i&&time<starts[i])i--;return i};
+  // A boundary can show either the completed operation or the start of the next one.
+  let time=0,playing=false,last=0,shown=-1,finishedStep=null;
+  const stepAt=()=>finishedStep??starts.findLastIndex(start=>start<=time);
   function render(){
     const step=stepAt(),p=Math.min(1,(time-starts[step])/seconds[step]);
     // on() gives the progress of part of a step: 0 before it, 1 after it. smooth() eases the same value.
@@ -45,31 +45,35 @@ function processPlayer(host,name,steps,scene,autoplay){
   function tick(now){
     if(!svg.isConnected)return;
     if(!svg.getClientRects().length)return setPlaying(false); // Another section is open.
-    const end=endOf(stepAt());
+    const step=stepAt(),end=endOf(step);
     // A slow frame should not skip part of a step.
     time=Math.min(total,time+Math.min(.1,Math.max(0,now-last)/1000));
     last=now;
-    const stop=time>=total||(pauseEachStep&&time>=end);
-    if(stop)time=Math.min(time,end);
+    if(pauseEachStep&&time>=end){time=end;finishedStep=step}
+    const stop=time>=total||finishedStep!==null;
     render();
     if(stop)setPlaying(false);
     else playerFrame=requestAnimationFrame(tick);
   }
   // With reduced motion, choosing a step shows its result instead of playing it.
   function goTo(i){
+    finishedStep=lessMotion.matches?i:null;
     time=lessMotion.matches?endOf(i):starts[i];
     render();
     setPlaying(!lessMotion.matches);
   }
   toggle.onclick=()=>{
-    if(!playing&&time>=total)time=0;
-    else if(!playing&&stepAt()<steps.length-1&&time>=endOf(stepAt()))time=starts[stepAt()+1];
+    if(!playing){
+      if(time>=total)time=0;
+      finishedStep=null;
+      render();
+    }
     setPlaying(!playing);
   };
   // The arrows disable themselves at either end, so move focus to the control that still works.
   find('.playerBack').onclick=()=>{goTo(Math.max(0,shown-1));if(shown===0)toggle.focus()};
   find('.playerNext').onclick=()=>{goTo(Math.min(steps.length-1,shown+1));if(shown===steps.length-1)toggle.focus()};
-  range.oninput=()=>{time=Number(range.value);setPlaying(false);render()};
+  range.oninput=()=>{finishedStep=null;time=Number(range.value);setPlaying(false);render()};
   find('[type=checkbox]').onchange=e=>{pauseEachStep=e.target.checked};
   buttons.forEach((b,i)=>b.onclick=()=>goTo(i));
   render();

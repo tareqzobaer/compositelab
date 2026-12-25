@@ -147,7 +147,6 @@ p{margin:0 0 14px}
 .formula{font-size:16px;line-height:1.4;padding:10px 17px;background:var(--code);border-radius:6px;margin:10px 0;overflow-x:auto}
 .formula .katex-display{margin:.5em 0}
 .formula .katex-display>.katex{text-align:left}
-.steps{font-family:var(--mono);font-size:12px;line-height:1.9;padding:14px 17px;background:var(--code);border-radius:6px;margin:10px 0;overflow-wrap:anywhere}
 .katex{font-size:1.1em}
 .katex-display>.katex{width:max-content;min-width:100%}
 .formula,.working .steq,.tableWrap{
@@ -535,13 +534,18 @@ html:has(#lectureReturn:not([hidden])){scroll-padding-top:64px}
 
 /* Manufacturing animations: the scene and its controls beside the numbered steps. */
 .player{margin-top:16px}
-.playerStage{min-width:0}
+.playerStage{min-width:0;container-type:inline-size}
 .playerBar{display:flex;align-items:center;gap:8px;margin-top:12px}
 .playerBar button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:8px 12px;flex:none}
 .playerToggle{min-width:102px}
 .playerBar .icon{width:17px;height:17px}
 .playerBack .icon{transform:rotate(180deg)}
 .playerBar input{flex:1;min-width:0;margin-left:6px}
+@container (max-width:340px){
+  .playerBar{flex-wrap:wrap}
+  .playerBar .playerToggle{flex:1}
+  .playerBar input{flex-basis:100%;margin:0}
+}
 .playerOption{display:flex;align-items:center;gap:8px;margin-top:10px;font-weight:400}
 .playerOption input{margin:0}
 .playerSteps{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:6px;align-content:start}
@@ -626,7 +630,7 @@ html:has(#lectureReturn:not([hidden])){scroll-padding-top:64px}
 .scene .resinStop{stop-color:var(--resin)}
 .scene .curedStop{stop-color:var(--ply-hi)}
 .scene .die{fill:color-mix(in srgb,var(--c4) 55%,var(--tool));stroke:var(--tool-edge);stroke-width:1.5}
-.scene .dieGap,.scene .eraser{fill:var(--matrix)}
+.scene .dieGap{fill:var(--matrix)}
 .scene .puller{fill:var(--comp);stroke:var(--ink);stroke-width:1.3}
 .scene .tread{fill:var(--ink)}
 .scene .sawBlade{fill:var(--c4);stroke:var(--ink);stroke-width:1.2}
