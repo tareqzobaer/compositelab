@@ -3,9 +3,10 @@
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#141a17;--paper:#1c2420;--surface:#232d28;--hover:#2a3631;--ink:#e6ebe4;--muted:#9aa89d;--label:#a9b8ab;--line:#33403a;--line2:#2b3630;--field:#3e4c45;--accent:var(--green);--accent-hover:#92d9ba;--soft:#1e392d;--soft-line:#39624f;--green:#5fb89d;--nav:#0f1a15;--metric:#232d28;--metric-line:#2f3b35;--matrix:#1f2823;--code:#18201c;--notice-bg:#222c24;--notice-line:#6d8a55;--notice-ink:#b9c8b3;--warn-bg:#1e392d;--warn-ink:#d6f2df;--err-bg:#274735;--err-ink:#e1fae8;--hero:#1f2a24;--hero-line:#2f3d35;--hero-art:#19231e;--hero-ink:#aab8ac;--art-ink:#8fa58b;--chart-text:#9aa89d;--chart-grid:#2d3832;--chart-axis:#52615a;--sel-line:#52665a;--chapter-num:#4b5d4f;--prog:#2d3832;--good-bg:#1f3228;--bad-bg:#bfe2ca;--bad-ink:#173d2b;--bar:#2d3832;--topic-ink:#b0bdb2;--c1:#bcebd4;--c2:#b9cf8d;--c3:#5fb89d;--c4:#7cb2a6;--ply-lo:#16342d;--ply-hi:#2c8a73;--ply-edge:#4a8f7e;--fib:#b6ecE0aa;--tens:#36795d;--comp:#565f38;--ply-label:rgba(20,26,23,.92);--tool:#3b4842;--tool-edge:#94a499;--resin:#c4963a;--heat:#ee9660;--carbon:#7c8c82;--foil:#64736d;color-scheme:dark}}
 :root[data-theme=dark]{--bg:#141a17;--paper:#1c2420;--surface:#232d28;--hover:#2a3631;--ink:#e6ebe4;--muted:#9aa89d;--label:#a9b8ab;--line:#33403a;--line2:#2b3630;--field:#3e4c45;--accent:var(--green);--accent-hover:#92d9ba;--soft:#1e392d;--soft-line:#39624f;--green:#5fb89d;--nav:#0f1a15;--metric:#232d28;--metric-line:#2f3b35;--matrix:#1f2823;--code:#18201c;--notice-bg:#222c24;--notice-line:#6d8a55;--notice-ink:#b9c8b3;--warn-bg:#1e392d;--warn-ink:#d6f2df;--err-bg:#274735;--err-ink:#e1fae8;--hero:#1f2a24;--hero-line:#2f3d35;--hero-art:#19231e;--hero-ink:#aab8ac;--art-ink:#8fa58b;--chart-text:#9aa89d;--chart-grid:#2d3832;--chart-axis:#52615a;--sel-line:#52665a;--chapter-num:#4b5d4f;--prog:#2d3832;--good-bg:#1f3228;--bad-bg:#bfe2ca;--bad-ink:#173d2b;--bar:#2d3832;--topic-ink:#b0bdb2;--c1:#bcebd4;--c2:#b9cf8d;--c3:#5fb89d;--c4:#7cb2a6;--ply-lo:#16342d;--ply-hi:#2c8a73;--ply-edge:#4a8f7e;--fib:#b6ecE0aa;--tens:#36795d;--comp:#565f38;--ply-label:rgba(20,26,23,.92);--tool:#3b4842;--tool-edge:#94a499;--resin:#c4963a;--heat:#ee9660;--carbon:#7c8c82;--foil:#64736d;color-scheme:dark}
 *{box-sizing:border-box}
-html,.sidebar,#browseList{scrollbar-width:thin}
+html,#browseList{scrollbar-width:thin}
+/* Reserve the scrollbar so the menu does not shift between short and long pages. */
+html{scrollbar-gutter:stable}
 html{scrollbar-color:color-mix(in srgb,var(--muted) 75%,transparent) var(--bg)}
-.sidebar{scrollbar-color:#a7c3aeaa transparent}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.55}
 button,input,select{font:inherit}
 button,a,input,select,summary{outline-offset:4px}
@@ -28,32 +29,26 @@ label input,label select{margin-top:5px;font-size:14px;font-weight:400}
 .sym sup{top:-.22em}
 .sym sub{top:.12em}
 .sym sub+sup{margin-left:-.62em}
-.shell{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
-.sidebar{background:var(--nav);color:#f0f3eb;padding:30px 20px;position:sticky;top:0;height:100vh;overflow:auto;display:flex;flex-direction:column}
-.brand{display:flex;gap:11px;align-items:center;padding:0 10px 30px}
+/* The site header stays in view, so sticky bars and scroll positions start below it. */
+:root{--header:64px;--gutter:48px}
+.siteHeader{position:sticky;top:0;z-index:30;height:var(--header);background:var(--nav);color:#f0f3eb;box-shadow:inset 0 -1px #ffffff14}
+.headerBar{display:flex;align-items:center;gap:24px;height:100%;max-width:1640px;margin:0 auto;padding:0 var(--gutter)}
+.brand{display:flex;gap:11px;align-items:center;margin-right:auto;white-space:nowrap}
 .brandmark{width:33px;height:36px;position:relative;flex-shrink:0}
 .brandmark i{position:absolute;left:0;top:5px;width:28px;height:15px;border:1px solid #d6ddba;transform:skewY(-25deg);background:#20392f}
 .brandmark i:nth-child(2){top:12px}
 .brandmark i:nth-child(3){top:19px;background:#c8d59e}
-.brand b{font-size:19px;letter-spacing:-.6px}
+.brand b{display:block;font-size:19px;line-height:1.25;letter-spacing:-.6px}
 .brand small{display:block;color:#b1c0b1;font-size:10px;letter-spacing:1.5px;text-transform:uppercase}
-.navlabel{color:#a6b8a7;font-size:10px;letter-spacing:1.8px;margin:16px 12px 10px}
-.nav{display:grid;gap:5px}
-.nav button{display:flex;align-items:center;gap:12px;background:transparent;border:0;color:#dbe6dd;text-align:left;padding:13px 11px;font-size:14px;font-weight:500}
+.nav{display:flex;gap:2px}
+.nav button{display:flex;align-items:center;gap:8px;background:transparent;border:0;color:#dbe6dd;padding:9px 10px;font-size:14px;font-weight:500;white-space:nowrap}
 .nav button .icon{color:#a7c3ae}
+.nav button:hover{background:#2e493b}
 .nav button.active{background:#385344;color:#fff}
 .nav button.active .icon{color:#c3e5cd}
-.nav button:hover{background:#2e493b}
-.sidefoot{margin-top:auto;border-top:1px solid #4b6152;padding:20px 10px 0;font-size:12px;color:#b8c7b7}
-.sidefoot b{color:#e2e8da;display:block}
-.sidefoot .pill{margin-top:13px;color:#d2ddbd;background:#304b3c;border:1px solid #5b705a}
-main{min-width:0;padding:0 48px 38px;max-width:1640px;width:100%}
-.topbar{height:68px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);gap:12px}
-.crumb{font-size:13px;color:var(--muted)}
-.crumb strong{color:var(--ink);font-weight:500}
-.pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:30px;padding:4px 10px;font-size:10px;letter-spacing:.5px;background:var(--surface)}
-.dot{width:6px;height:6px;border-radius:50%;background:var(--green)}
-.topbar button{font-size:12px;padding:7px 10px}
+#themeBtn,#menuBtn{display:inline-flex;flex:none;width:40px;height:40px;padding:0;background:transparent;border-color:transparent;color:#dbe6dd}
+:is(#themeBtn,#menuBtn):hover{background:#2e493b}
+main{min-width:0;padding:0 var(--gutter) 38px;max-width:1640px;margin:0 auto}
 .view{display:none;animation:appear .2s}
 .view.active{display:block}
 @keyframes appear{from{opacity:.3;transform:translateY(4px)}to{opacity:1;transform:none}}
@@ -64,17 +59,17 @@ main{min-width:0;padding:0 48px 38px;max-width:1640px;width:100%}
 /* Course overview and pickers */
 .icon{display:inline-block;width:19px;height:19px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,svg:focus-visible,[tabindex="0"]:focus-visible{outline:2px solid var(--green);outline-offset:3px}
-.sidebar :focus-visible{outline-color:#dceac6}
+.siteHeader :focus-visible{outline-color:#dceac6}
 h1:focus,.grid2>div:focus{outline:none}
-#sectionSelect,#mobileTheme,#resultDock{display:none}
+#menuBtn,#resultDock{display:none}
 .hero{display:grid;grid-template-columns:minmax(0,1.14fr) minmax(0,1fr);align-items:center;background:var(--hero);border:1px solid var(--hero-line);border-radius:14px;overflow:hidden;margin:26px 0 32px}
 .heroText{padding:clamp(24px,3vw,48px) 0 clamp(24px,3vw,48px) clamp(24px,3vw,48px)}
 .hero .eyebrow{font-weight:700;color:var(--green);font-size:13px;letter-spacing:1.6px}
 .hero h1{font-size:clamp(32px,3.25vw,50px);letter-spacing:-.045em;line-height:1.09;font-weight:660;margin:12px 0 14px;text-wrap:balance}
 .hero p{max-width:440px;font-size:16px;color:var(--hero-ink);margin-bottom:24px;text-wrap:pretty}
 .heroActions{display:flex;gap:10px;flex-wrap:wrap}
-.heroActions button,#themeBtn,#mobileTheme,.textLink,#resultDock button{align-items:center;justify-content:center;gap:9px}
-.heroActions button,#themeBtn,.textLink,#resultDock button{display:inline-flex}
+.heroActions button,#themeBtn,#menuBtn,.textLink,#resultDock button{align-items:center;justify-content:center;gap:9px}
+.heroActions button,.textLink,#resultDock button{display:inline-flex}
 .heroActions button{font-size:14px;min-height:45px;padding:10px 16px}
 .heroActions button:not(.primary){border-color:var(--field)}
 .heroArt{display:grid;place-items:center;align-self:stretch;min-width:0;background:radial-gradient(circle,color-mix(in srgb,var(--art-ink) 21%,transparent) .8px,transparent 1px) 0 0/16px 16px;mask-image:linear-gradient(to right,transparent,#000 12%)}
@@ -186,6 +181,9 @@ summary{cursor:pointer;font-size:15px;font-weight:600}
 .chart .guide{stroke:var(--chart-axis);stroke-dasharray:4 4}
 .chart .long{stroke:var(--accent);stroke-width:2.7;fill:none}
 .chart .trans{stroke:var(--c2);stroke-width:2.7;stroke-dasharray:7 4;fill:none}
+.chart .drop{stroke:var(--accent);stroke-width:2;stroke-dasharray:3 4;fill:none}
+.chart .failMark{fill:var(--accent)}
+.chart .failTag{fill:var(--ink);font-weight:600;paint-order:stroke;stroke:var(--paper);stroke-width:3px}
 .chart .s1{stroke:var(--accent);stroke-width:2;fill:none}
 .chart .s2{stroke:var(--green);stroke-width:2;fill:none}
 .chart .s3{stroke:var(--c4);stroke-width:2;fill:none}
@@ -203,6 +201,7 @@ summary{cursor:pointer;font-size:15px;font-weight:600}
 .legend i.green,.legend i.c2{background:repeating-linear-gradient(90deg,var(--c2) 0 7px,transparent 7px 11px)}
 .legend i.c3{background:repeating-linear-gradient(90deg,var(--c3) 0 12px,transparent 12px 15px,var(--c3) 15px 17px,transparent 17px 20px)}
 .legend i.c4{background:repeating-linear-gradient(90deg,var(--c4) 0 2px,transparent 2px 5px)}
+.legend i.drop{background:repeating-linear-gradient(90deg,var(--accent) 0 3px,transparent 3px 7px)}
 .tableWrap{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.45}
 th{text-align:left;font-size:12px;letter-spacing:.4px;color:var(--muted);font-weight:600}
@@ -226,6 +225,16 @@ td.num{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:righ
 @container (max-width:295px){
   .firstPlyTable :is(th,td){padding-inline:2px}
   .firstPlyTable :is(th,td):nth-child(4){min-width:36px}
+}
+.sequenceTable td[rowspan]{vertical-align:top}
+.sequenceTable th:nth-child(2){text-align:right}
+.sequenceTable td:last-child{white-space:normal}
+.ratioScroll{max-height:330px;overflow:auto}
+.ratioTable :is(th,td):nth-child(n+3){text-align:right}
+@container (max-width:460px){
+  .ratioTable{font-size:13px}
+  .ratioTable :is(th,td){padding-inline:3px}
+  .ratioTable th{font-size:11px;letter-spacing:0}
 }
 .tableWrap:has(#plyResults) th:nth-child(n+3){text-align:right}
 .tableWrap:has(#plyResults) th{padding-inline:9px}
@@ -285,7 +294,6 @@ tr.hit td{background:var(--soft)}
 .stack{display:grid;gap:5px;margin:17px 0}
 .profiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .mini{font:13px/1.5 var(--mono);color:var(--muted)}
-#chapterSelect{margin-bottom:16px;font-weight:600}
 .topic{padding:16px 0;border-bottom:1px solid var(--line)}
 .topic:last-child{border:0}
 .topic h3{font-size:17px;letter-spacing:-.2px}
@@ -344,7 +352,24 @@ label,input,select{min-width:0}
 .working .steq .katex-display{margin:.6em 0;text-align:left}
 .working .steq .katex-display>.katex{text-align:left}
 .problems{margin-bottom:20px}
-.problems label{max-width:695px}
+.problems>.help{margin:-12px 0 14px}
+/* Lecture and problem pickers: a number and a title on each button. */
+.picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:8px}
+.picker button{display:flex;align-items:center;gap:12px;padding:10px 14px;text-align:left;font-size:14px;line-height:1.4}
+.picker button>b{font-weight:500}
+.probBody{grid-column:1/-1}
+.picker button>span{flex:none;font:13px var(--mono);color:var(--green)}
+#chapterPicker{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:16px}
+.picker button.selected,.choice label:has(:checked){background:var(--soft);border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+/* Radio groups drawn as buttons. */
+.choice{border:0;margin:0;padding:0;min-width:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:6px}
+.choice legend{padding:0;margin-bottom:5px;font-size:13px;font-weight:650;color:var(--label)}
+.choice label{position:relative;display:grid;place-items:center;min-height:40px;padding:7px 8px;border:1px solid var(--field);border-radius:7px;background:var(--surface);color:var(--ink);font-size:14px;font-weight:500;line-height:1.3;text-align:center;cursor:pointer}
+.choice label:hover{background:var(--hover)}
+.choice input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.choice label:has(:focus-visible){outline:2px solid var(--green);outline-offset:3px}
+:root[data-pointer-focus] .choice label{outline:none}
+.choice small{display:block;font-size:12px;font-weight:400;color:var(--muted)}
 .problems .probText{font-size:15px;color:var(--ink);margin:14px 0 10px;max-width:900px}
 .sidefig .origin{fill:var(--ink);stroke:none}
 .sidefig text.ax{paint-order:stroke;stroke:var(--paper);stroke-width:3px;stroke-linejoin:round}
@@ -375,17 +400,27 @@ label,input,select{min-width:0}
 .plyBar{margin-top:14px}
 
 /* Single-column calculators keep the results and working within reach. */
-html{scroll-padding-top:16px}
-#resultDock{position:fixed;inset:auto 0 0 205px;z-index:25;gap:12px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--paper);box-shadow:0 -6px 20px #17251c0b}
+html{scroll-padding-top:calc(var(--header) + 16px)}
+#resultDock{position:fixed;inset:auto 0 0;z-index:25;gap:12px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--paper);box-shadow:0 -6px 20px #17251c0b}
 #resultDock button{min-height:44px;font-size:15px}
 #jumpResults{flex:1;max-width:380px}
 #jumpResults.up .icon{transform:rotate(180deg)}
-@media(min-width:1450px){main{padding-left:54px;padding-right:54px}}
-@media(max-width:1150px){
-  main{padding:0 25px 25px}
-  .shell{grid-template-columns:205px minmax(0,1fr)}
-  .sidebar{padding:25px 13px}
-  .nav button{font-size:13px;padding:11px 8px}
+@media(min-width:1450px){:root{--gutter:54px}}
+@media(min-width:1001px) and (max-width:1340px){.nav .icon{display:none}}
+@media(max-width:1120px){
+  :root{--gutter:25px}
+  .headerBar{gap:14px}
+  .nav button{font-size:13px;padding:9px 8px}
+}
+/* The menu button replaces the bar when the sections no longer fit on one line. */
+@media(max-width:1000px){
+  .headerBar{gap:6px}
+  #menuBtn{display:inline-flex;order:1;margin-right:-8px}
+  #menuBtn[aria-expanded=false] .icon:last-child,#menuBtn[aria-expanded=true] .icon:first-child{display:none}
+  #menuBtn .icon{width:24px;height:24px}
+  .nav{display:none;position:absolute;top:100%;right:0;width:min(320px,100%);max-height:calc(100dvh - var(--header));overflow:auto;overscroll-behavior:contain;padding:8px 10px 12px;background:var(--nav);border-radius:0 0 0 12px;box-shadow:0 16px 32px #08140e42}
+  #menuBtn[aria-expanded=true]+.nav{display:grid}
+  .nav button{gap:14px;min-height:48px;padding:10px 15px;font-size:15px}
   .grid2{grid-template-columns:minmax(0,1fr)}
   #resultDock{display:flex;justify-content:center}
   html:has(#resultDock:not([hidden])){scroll-padding-bottom:85px}
@@ -394,25 +429,15 @@ html{scroll-padding-top:16px}
   .heroActions button{padding:9px 12px}
   .heroArt svg{width:100%}
 }
-@media(min-width:761px) and (max-width:960px){
-  .cards{grid-template-columns:1fr}
-  .heroActions button{width:100%}
-  .heroArt{align-content:center}
-}
 @media(max-width:760px){
-  html{scroll-padding-top:78px}
-  .shell{display:block}
-  .sidebar{height:64px;display:flex;flex-direction:row;align-items:center;gap:10px;z-index:30;padding:10px 14px;overflow:visible}
-  .brand{padding:0;gap:6px;margin-right:auto}
+  :root{--gutter:14px}
+  .brand{gap:6px}
+  .nav{width:100%;border-radius:0 0 12px 12px}
   .brandmark{width:26px;height:30px;transform:scale(.78);transform-origin:left center}
-  .brand b{font-size:16px;white-space:nowrap}
+  .brand b{font-size:16px}
   .brand small{display:none}
-  .navlabel,.sidefoot,.nav,.topbar{display:none}
-  #sectionSelect{display:block;max-width:192px;width:44vw;background:#324e40;color:white;border-color:#627e6f;color-scheme:dark;font-size:14px;height:42px;padding:0 6px}
-  #mobileTheme{display:inline-flex;flex:none;width:38px;height:42px;background:transparent;color:white;border-color:transparent;padding:0}
-  #mobileTheme .icon{width:22px;height:22px}
-  #resultDock{left:0}
-  main{padding:0 14px 22px}
+  :is(#themeBtn,#menuBtn){width:44px;height:44px}
+  main{padding-bottom:22px}
   .heading{padding:24px 2px 18px}
   .heading h1{font-size:29px}
   .heading p{font-size:14px}
@@ -442,6 +467,15 @@ html{scroll-padding-top:16px}
   button{min-height:40px}
   .formula{padding:6px 10px}
   .fields{gap:10px}
+  .choice label,.picker button{min-height:44px}
+  /* Open the problem text directly below the button that was tapped. */
+  .picker .probBody{order:1;padding:0 2px 8px}
+  .picker .selected~button{order:2}
+  .picker .probText{margin-top:6px}
+  /* The chosen lecture's title appears just below, so its number is enough here. */
+  #chapterPicker{grid-template-columns:repeat(9,minmax(0,1fr));gap:5px}
+  #chapterPicker button{justify-content:center;padding:0}
+  #chapterPicker button>b{display:none}
 }
 @media(max-width:620px){
   .hero{display:flex;flex-direction:column}
@@ -457,8 +491,6 @@ html{scroll-padding-top:16px}
 }
 @media(max-width:385px){
   .brand b{font-size:15px}
-  .sidebar{gap:5px;padding:8px 10px}
-  #sectionSelect{width:156px}
   .heroActions .icon{display:none}
   .toolCard{padding:14px 10px;gap:10px;grid-template-columns:44px 1fr 16px}
   .toolSketch{padding:6px}
@@ -517,16 +549,14 @@ svg[role="slider"]:focus-visible{outline-offset:1px}
 .topicActions button:hover,#backToLecture:hover{text-decoration:underline;text-underline-offset:4px}
 .topicActions .icon{width:15px;height:15px}
 #lectureReturn{
-  position:sticky;top:0;z-index:12;gap:12px;height:48px;flex-wrap:nowrap;
+  position:sticky;top:var(--header);z-index:12;gap:12px;height:48px;flex-wrap:nowrap;
   background:var(--bg);border-bottom:1px solid var(--line)
 }
 #backToLecture{flex:none;font-size:14px;min-height:40px}
 #backToLecture .icon{transform:rotate(180deg)}
 #returnTopic{padding-left:12px;border-left:1px solid var(--field);font-size:13px;color:var(--muted);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-html:has(#lectureReturn:not([hidden])){scroll-padding-top:64px}
+html:has(#lectureReturn:not([hidden])){scroll-padding-top:calc(var(--header) + 60px)}
 @media(max-width:760px){
-  #lectureReturn{top:64px}
-  html:has(#lectureReturn:not([hidden])){scroll-padding-top:124px}
   .topicFoot .source{flex-basis:100%}
   .topicActions{gap:0 14px}
   .topicActions button{min-height:42px}

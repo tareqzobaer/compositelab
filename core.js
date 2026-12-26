@@ -67,14 +67,14 @@ function parseSequence(raw,mirror){
   return plies;
 }
 // p is the default lamina; a ply with .mat uses that preset and its own thermal and moisture coefficients.
-// t is the default ply thickness; a ply with .t keeps its own.
+// t is the default ply thickness; a ply with .t keeps its own. A ply with .failed carries no load.
 function laminateCalc(p,list,t,loads,env){
   const items=list.map(x=>typeof x==='number'?{a:x}:x),th=items.map(x=>x.t||t),h=th.reduce((s,v)=>s+v,0),
     zeros=()=>Array.from({length:3},()=>[0,0,0]),A=zeros(),B=zeros(),D=zeros(),N=[0,0,0],M=[0,0,0],plies=[];
   let z0=-h/2;
   items.forEach((pl,k)=>{
     const a=pl.a,mp=pl.mat?presets[pl.mat]:p,e=pl.mat?mp:env;
-    const z1=z0+th[k],q=qbar(mp,a),free=expansion(e.a1*1e-6*env.dt+e.b1*env.dc,e.a2*1e-6*env.dt+e.b2*env.dc,a),stress=mv(q,free);
+    const z1=z0+th[k],q=pl.failed?zeros():qbar(mp,a),free=expansion(e.a1*1e-6*env.dt+e.b1*env.dc,e.a2*1e-6*env.dt+e.b2*env.dc,a),stress=mv(q,free);
     for(let i=0;i<3;i++){
       N[i]+=stress[i]*(z1-z0);M[i]+=stress[i]*(z1*z1-z0*z0)/2;
       for(let j=0;j<3;j++){A[i][j]+=q[i][j]*(z1-z0);B[i][j]+=q[i][j]*(z1*z1-z0*z0)/2;D[i][j]+=q[i][j]*(z1**3-z0**3)/3}
@@ -97,32 +97,71 @@ function plyStressXY(r,pl,z){
   return mv(pl.q,e);
 }
 function strengthOf(p){return {Xt:p.Xt,Xc:p.Xc,Yt:p.Yt,Yc:p.Yc,S:p.S}}
+// Smallest factor, no less than from, at which a failure index reaches 1. Infinity if it stays below 1.
+function limitFactor(idx,from){
+  if(idx(from)>=1)return from;
+  let lo=from,hi=from?2*from:1;while(idx(hi)<1&&hi<1e9)hi*=2;
+  if(hi>=1e9)return Infinity;
+  for(let k=0;k<60;k++){const mid=(lo+hi)/2;if(idx(mid)<1)lo=mid;else hi=mid}
+  return hi;
+}
+// Matching plies share a load factor up to round-off. This is the largest value that counts as the same factor.
+function sameFactor(lam){return lam+Math.max(1e-9,lam*1e-6)}
 // Smallest factor on the mechanical loads that fails each ply surface. Stress is linear in the factor,
 // so stress(lam) = environmental + lam * mechanical, and every index is convex in lam.
-function firstPlyFailure(p,list,t,loads,env,interaction,crit){
+// Failed plies are skipped. from is the load factor already reached, so a ply over its limit there gets lam = from.
+// quick solves only for the surfaces that could govern. The others outlast them and keep lam = Infinity.
+function firstPlyFailure(p,list,t,loads,env,interaction,crit,from=0,quick=false){
   const total=laminateCalc(p,list,t,loads,env),envOnly=laminateCalc(p,list,t,[0,0,0,0,0,0],env),rows=[];
+  let least=Infinity;
   total.plies.forEach((pl,i)=>{
+    if(list[i].failed)return;
     [pl.z0,pl.z1].forEach((z,j)=>{
       const lt=plyStress(total,pl,z),le=plyStress(envOnly,envOnly.plies[i],z),lm=lt.map((v,k)=>v-le[k]),st=strengthOf(pl.p);
       const at=lam=>le.map((v,k)=>v+lam*lm[k]),idx=lam=>failureCalc(pl.p,st,at(lam),interaction)[crit].index;
-      let lam;
-      if(idx(0)>=1)lam=0;
-      else if(lm.every(v=>Math.abs(v)<1e-12))lam=Infinity;
-      else{
-        let hi=1;while(idx(hi)<1&&hi<1e9)hi*=2;
-        if(hi>=1e9)lam=Infinity;
-        else{let lo=0;for(let k=0;k<60;k++){const mid=(lo+hi)/2;if(idx(mid)<1)lo=mid;else hi=mid}lam=hi}
-      }
+      const outlasts=idx(from)<1&&(lm.every(v=>Math.abs(v)<1e-12)||quick&&least<Infinity&&idx(sameFactor(least))<1),lam=outlasts?Infinity:limitFactor(idx,from);
+      least=Math.min(least,lam);
       let mode='—';
       if(Number.isFinite(lam)){
         const l=at(lam),r=[Math.abs(l[0])/(l[0]>=0?st.Xt:st.Xc),Math.abs(l[1])/(l[1]>=0?st.Yt:st.Yc),Math.abs(l[2])/st.S],k=r.indexOf(Math.max(...r));
         mode=['Fiber '+(l[0]>=0?'tension':'compression'),'Matrix '+(l[1]>=0?'tension':'compression'),'Shear'][k];
       }
-      rows.push({ply:i,a:pl.a,mat:pl.mat,surface:j,z,lam,mode});
+      rows.push({ply:i,a:pl.a,mat:pl.mat,surface:j,z,lam,mode,at,idx});
     });
   });
   const governing=rows.reduce((b,r)=>r.lam<b.lam?r:b,{lam:Infinity,ply:-1});
-  return {rows,governing};
+  return {rows,governing,total,envOnly};
+}
+// Strength ratio of a ply surface at load factor from, or at the applied loads if from is 0.
+// null: the surface is over its limit with and without the loads, so no ratio brings it to the limit.
+function strengthRatio(row,from){
+  const lam=limitFactor(row.idx,from);
+  return lam>from||!from?lam/(from||1):row.idx(0)<1?limitFactor(row.idx,0)/from:null;
+}
+// Ply failures from the first to the last by the fully discounted method (lecture 9, slides 44 to 46).
+// Each cycle removes the stiffness of the plies that failed, then looks for the next failure at or above the same load.
+// The slides give failed plies a near-zero stiffness so the matrices can be inverted. Zero is safe here because
+// every cycle keeps at least one intact ply.
+function progressiveFailure(p,list,t,loads,env,interaction,crit){
+  const plies=list.map(x=>typeof x==='number'?{a:x}:{...x}),cycles=[];
+  let level=0,intact=plies.length;
+  while(intact){
+    const {rows,governing,total,envOnly}=firstPlyFailure(p,plies,t,loads,env,interaction,crit,level,true);
+    if(!Number.isFinite(governing.lam))break;
+    // Fail matching plies together, or a symmetric layup would start to bend.
+    const limit=sameFactor(governing.lam),failed=[];
+    plies.forEach((pl,i)=>{
+      if(pl.failed)return;
+      // If both surfaces are already over their limits, the lower strength ratio decides the failure mode.
+      const row=rows.filter(r=>r.ply===i).reduce((b,r)=>r.lam<b.lam||r.lam===level&&b.lam===level&&(strengthRatio(r,level)??0)<(strengthRatio(b,level)??0)?r:b);
+      if(row.lam<=limit)failed.push(row);
+    });
+    cycles.push({from:level,lam:governing.lam,failed,rows,total,envOnly});
+    failed.forEach(r=>plies[r.ply].failed=true);
+    intact-=failed.length;
+    level=governing.lam;
+  }
+  return {cycles,intact};
 }
 // Failure boundary in the sigma1-sigma2 plane at fixed tau12. Returns null if tau12 alone already fails the ply.
 // Rays are sampled in stress normalized by the largest strength on each axis, because X and Y differ by ~40x.

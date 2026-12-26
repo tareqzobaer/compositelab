@@ -43,7 +43,7 @@ function inspectChart(el,count,start,hit,sample,vertical=false){
     chartTip.textContent=point.text;
     chartTip.hidden=false;
     const w=chartTip.offsetWidth,h=chartTip.offsetHeight;
-    const minY=matchMedia('(max-width:760px)').matches?70:6;
+    const minY=document.querySelector('.siteHeader').offsetHeight+6;
     const bottom=document.getElementById('resultDock').getBoundingClientRect().top||innerHeight;
     chartTip.style.left=bounded(anchor.x-w/2,8,innerWidth-w-8)+'px';
     chartTip.style.top=bounded(anchor.y-h-16<minY?anchor.y+16:anchor.y-h-16,minY,bottom-h-6)+'px';
@@ -219,6 +219,53 @@ function profileChart(el,segs,title){
   el.setAttribute('aria-label',title+' by ply, top to bottom');
   inspectLayers(el,segs,Y,L,pw,g=>'Ply '+g.n+' · '+title+'\nTop '+fmt(g.v0,3)+' · Bottom '+fmt(g.v1,3)+'\nz = '+fmt(g.z0,4)+' to '+fmt(g.z1,4)+' mm');
   },180);
+}
+// Load factor against one midplane strain or curvature. The slope falls each time plies fail.
+// stages: [{lam, before, after, from, to, text}], one per load level, for failure cycles from to to.
+// after is null once every ply has failed.
+function failureChart(el,start,stages,name,unit,digits){
+  responsiveChart(el,W=>{
+    const H=280,L=58,R=22,T=20,B=56,xs=[0,start,...stages.flatMap(g=>g.after===null?[g.before]:[g.before,g.after])],
+      span=Math.max(...xs)-Math.min(...xs),xmin=Math.min(...xs)-(Math.min(...xs)<0?span*.07:0),xmax=Math.max(...xs)+(Math.max(...xs)>0?span*.07:0),
+      ymax=stages[stages.length-1].lam*1.14,X=v=>L+(W-L-R)*(v-xmin)/(xmax-xmin),Y=v=>T+(H-T-B)*(1-v/ymax),f=v=>v.toFixed(2);
+    let s='',x=start,y=0,load='',drop='';
+    niceTicks(0,ymax,5).forEach(v=>s+='<line class="grid" x1="'+L+'" x2="'+(W-R)+'" y1="'+f(Y(v))+'" y2="'+f(Y(v))+'"/><text x="'+(L-8)+'" y="'+f(Y(v)+4)+'" text-anchor="end">'+fmt(v,4)+'</text>');
+    niceTicks(xmin,xmax,W<440?3:6).forEach(v=>s+='<text x="'+f(X(v))+'" y="'+(H-33)+'" text-anchor="middle">'+fmt(v,4)+'</text>');
+    s+='<line class="axis" x1="'+L+'" x2="'+(W-R)+'" y1="'+f(Y(0))+'" y2="'+f(Y(0))+'"/><line class="zero" x1="'+f(X(0))+'" x2="'+f(X(0))+'" y1="'+T+'" y2="'+f(Y(0))+'"/>';
+    for(const g of stages){
+      load+='M'+f(X(x))+','+f(Y(y))+'L'+f(X(g.before))+','+f(Y(g.lam));
+      if(g.after!==null)drop+='M'+f(X(g.before))+','+f(Y(g.lam))+'H'+f(X(g.after));
+      x=g.after;y=g.lam;
+    }
+    s+='<path class="drop" d="'+drop+'"/><path class="long" d="'+load+'"/>';
+    // The curve climbs away from the origin, so the clear side of a marker is the one facing the load axis.
+    // Neighbors too close for separate labels share a range.
+    const side=stages[stages.length-1].before<start?1:-1,range=g=>g.from===g.to?''+g.from:g.from+'–'+g.to,tags=[];
+    for(const g of stages){
+      const cx=X(g.before),cy=Y(g.lam),near=tags[tags.length-1];
+      s+='<circle class="failMark" cx="'+f(cx)+'" cy="'+f(cy)+'" r="5" stroke-width="2"/>';
+      if(near&&Math.abs(near.cx-cx)<30&&near.cy-cy<16)near.to=g.to;
+      else tags.push({cx,cy,from:g.from,to:g.to});
+    }
+    for(const g of tags)s+='<text class="failTag" x="'+f(g.cx+side*8)+'" y="'+f(g.cy-7)+'" text-anchor="'+(side<0?'end':'start')+'">'+range(g)+'</text>';
+    s+='<text x="'+(L+(W-L-R)/2)+'" y="'+(H-6)+'" text-anchor="middle">'+(name.startsWith('κ')?'Curvature ':'Midplane strain ')+name+' ('+unit+')</text>'+
+      '<text transform="translate(12 '+(T+(H-T-B)/2)+') rotate(-90)" text-anchor="middle">Load factor λ</text>';
+    el.setAttribute('viewBox','0 0 '+W+' '+H);
+    el.innerHTML=s;
+    const samples=stages.flatMap(g=>{
+      const cycle=(g.from===g.to?'Cycle ':'Cycles ')+range(g),read=v=>' · λ = '+fmt(g.lam,3)+'\n'+name+' = '+fmt(v,digits)+' '+unit,
+        list=[{v:g.before,lam:g.lam,text:cycle+read(g.before)+'\n'+g.text}];
+      if(g.after!==null)list.push({v:g.after,lam:g.lam,text:'After '+cycle.toLowerCase()+read(g.after)});
+      return list;
+    });
+    inspectChart(el,samples.length,0,(px,py)=>{
+      const d=samples.map(p=>(px-X(p.v))**2+(py-Y(p.lam))**2);
+      return d.indexOf(Math.min(...d));
+    },i=>{
+      const p=samples[i],px=X(p.v),py=Y(p.lam);
+      return {x:px,y:py,text:p.text,mark:'<path class="guide" d="M'+L+' '+f(py)+'H'+f(px)+'V'+f(Y(0))+'"/><circle class="locator" cx="'+f(px)+'" cy="'+f(py)+'" r="5"/>'};
+    });
+  });
 }
 // Slide-style figure: hatched lamina, global x-y axes and local 1-2 axes rotated by theta (degrees, counterclockwise).
 function axesFigure(el,angle){

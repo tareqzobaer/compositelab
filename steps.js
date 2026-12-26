@@ -276,3 +276,38 @@ function stepsLaminate(r,loads,env){
     note('Repeat the last three steps for the other ply surfaces. The local stress table lists the result at each one.')]);
   return numbered(list);
 }
+
+// Progressive failure: the cycle on lecture 9, slides 45 and 46. SR is taken at the load reached so far, as on the slides,
+// so the load factor after a cycle is SR times the one before it.
+function stepsProgressive(pf,loads,env,criterion){
+  const {cycles,intact}=pf,hygro=!!(env.dt||env.dc),t=cycles[0].total.h,N=loads.slice(0,3),M=loads.slice(3),
+    load=(tag,front,lam)=>[['N',N,'N/mm'],['M',M,'N·mm/mm']].filter(([,v])=>v.some(x=>x)).map(([s,v,u])=>'\\{'+s+'\\}'+(tag?'_{\\text{'+tag+'}}':'')+'='+(front?front+'\\{'+s+'\\}=':'')+texV(v.map(x=>x*lam))+unit(u)).join(',\\qquad ');
+  return note('Criterion: '+criterion+'. '+(hygro?'The strength ratio SR multiplies $N$ and $M$ only. $\\Delta T$ and $\\Delta C$ stay fixed.':'The strength ratio SR multiplies $N$ and $M$.'))+cycles.map((c,i)=>{
+    const now=c.from||1,last=i===cycles.length-1&&!intact,names=failedPlies(c.failed),
+      title='Cycle '+(i+1)+(!i&&last?' · first-ply and last-ply failure':!i?' · first-ply failure':last?' · last-ply failure':''),
+      ref=Math.max(...c.total.A.flat().map(Math.abs))/1000,mat=(name,m,p,u)=>disp('['+name+']='+texM(tidy(scaled(m,1e-3),ref*t**p))+unit(u)),
+      resp=c.envOnly.response.map((v,k)=>v+now*(c.total.response[k]-v)),refE=Math.max(...resp.map((v,k)=>Math.abs(v)*(k<3?1:t)));
+    let body=note(!i?'Analyze the intact laminate under the applied loads.':
+      'Set $[\\bar Q]=0$ for '+failedPlies(cycles[i-1].failed)+' and recompute the stiffness matrices. '+(c.from?'Keep the load reached in cycle '+i+'.':'Return to the applied loads.'))+
+      disp(load('','',now))+mat('A',c.total.A,0,'GPa·mm')+mat('B',c.total.B,1,'GPa·mm^2')+mat('D',c.total.D,2,'GPa·mm^3')+
+      disp(col('\\varepsilon_x^0','\\varepsilon_y^0','\\gamma_{xy}^0')+'='+texV(tidy(resp.slice(0,3),refE))+unit('mm/mm')+',\\qquad '+col('\\kappa_x','\\kappa_y','\\kappa_{xy}')+'='+texV(tidy(resp.slice(3),refE/t))+unit('mm')+'^{-1}');
+    const groups=new Map(),failed=new Set(c.failed.map(r=>r.ply));
+    let least=Infinity;
+    for(let k=0;k<c.rows.length;k+=2){
+      const pair=[c.rows[k],c.rows[k+1]].map(r=>({r,sr:strengthRatio(r,c.from),s:r.at(now).map(v=>fmt(v,2))})),low=(pair[1].sr??0)<(pair[0].sr??0)?pair[1]:pair[0],
+        {ply,a,mat:m,surface}=low.r,side=pair[0].s.join()===pair[1].s.join()?'Both':surface?'Bottom':'Top',sr=low.sr===null?'≤ 1':fmt(low.sr,3),
+        key=[a,m,side,...low.s,sr,failed.has(ply)].join('|');
+      least=Math.min(least,low.sr??0);
+      if(!groups.has(key))groups.set(key,{a,m,side,s:low.s,sr,hit:failed.has(ply),plies:[]});
+      groups.get(key).plies.push(ply);
+    }
+    body+=note('Local stresses and SR at the weaker surface of each intact ply. The shaded plies fail in this cycle.')+
+      '<div class="tableWrap sticky ratioScroll"><table class="ratioTable"><thead><tr><th>PLIES / θ</th><th>SURFACE</th><th>σ₁ (MPa)</th><th>σ₂ (MPa)</th><th>τ₁₂ (MPa)</th><th>SR</th></tr></thead><tbody>'+
+      [...groups.values()].map(g=>'<tr'+(g.hit?' class="hit"':'')+'><td>'+plyRuns(g.plies)+' / '+g.a+'°'+(g.m?' '+MAT_SHORT[g.m]:'')+'</td><td>'+g.side+'</td>'+[...g.s,g.sr].map(v=>'<td class="num">'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+    const tag=last?'LPF':i?'next':'FPF',Names=names[0].toUpperCase()+names.slice(1),fail=c.failed.length===1?' fails ':' fail ';
+    if(!c.lam)body+=note(Names+fail+'under the temperature and moisture changes alone.');
+    else if(i&&c.lam===c.from)body+=disp('\\text{SR}_{\\min}'+(least?'='+tn(least):'')+'\\le 1')+note(Names+fail+'at the current load.')+(last?disp(load('LPF','',c.lam)):'');
+    else body+=disp('\\text{SR}_{\\min}='+tn(least))+disp(load(tag,'\\text{SR}_{\\min}',c.lam))+note(Names+fail+'at this load.');
+    return stepBox(title,body);
+  }).join('')+(intact?note('The other plies stay below their limits. Enter a force or moment to continue.'):'');
+}

@@ -46,11 +46,16 @@ function renderGlossary(){
   $('glossaryList').innerHTML=found.length?found.map(g=>'<div class="topic"><h3>'+g.term+' <span class="cat">'+g.cat+'</span></h3><p>'+g.def+'</p><div class="source">'+pageRef(g.lec,g.page)+'</div></div>').join(''):'<div class="empty">No terms match this search. Try a shorter phrase or select All.</div>';
 }
 const viewButtons=$$('.nav [data-view]');
-for(const button of viewButtons){
-  $('sectionSelect').add(new Option(button.textContent.trim(),button.dataset.view));
-  button.onclick=()=>showView(button.dataset.view);
-}
-$('sectionSelect').onchange=e=>showView(e.target.value);
+viewButtons.forEach(b=>b.onclick=()=>showView(b.dataset.view));
+// On narrow screens the same buttons open as a panel below the header.
+const menuBtn=$('menuBtn');
+const setMenu=open=>menuBtn.setAttribute('aria-expanded',open);
+const menuOpen=()=>menuBtn.getAttribute('aria-expanded')==='true';
+const outsideMenu=el=>!el.closest('#siteNav,#menuBtn');
+menuBtn.onclick=()=>setMenu(!menuOpen());
+document.addEventListener('pointerdown',e=>{if(outsideMenu(e.target))setMenu(false)});
+document.addEventListener('focusin',e=>{if(outsideMenu(e.target))setMenu(false)});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&menuOpen()){setMenu(false);menuBtn.focus()}});
 $$('[data-go]').forEach(b=>b.onclick=()=>showView(b.dataset.go));
 
 function showView(id,scroll=true,origin=null){
@@ -68,8 +73,7 @@ function showView(id,scroll=true,origin=null){
     if(active)b.setAttribute('aria-current','page');
     else b.removeAttribute('aria-current');
   });
-  $('sectionSelect').value=id;
-  $('breadcrumb').textContent=$(id).getAttribute('aria-label');
+  setMenu(false);
   if(location.hash!=='#'+id){
     try{history.replaceState(origin?{fromLecture:origin}:null,'','#'+id)}catch{}
   }
@@ -84,7 +88,7 @@ function showView(id,scroll=true,origin=null){
   updateDock();
 }
 
-const stacked=matchMedia('(max-width:1150px)');
+const stacked=matchMedia('(max-width:1000px)');
 const dock=$('resultDock'),jump=$('jumpResults');
 function dockTarget(){
   const grid=$(activeView).querySelector('.grid2');
@@ -123,10 +127,16 @@ new ResizeObserver(updateDock).observe(document.querySelector('main'));
 const errorObserver=new MutationObserver(updateDock);
 $$('.error').forEach(e=>errorObserver.observe(e,{childList:true}));
 
-chapters.forEach((chapter,i)=>{
-  $('chapterSelect').add(new Option(String(i+1).padStart(2,'0')+' · '+chapter.title,i));
-});
-$('chapterSelect').onchange=e=>{chapterIndex=Number(e.target.value);renderChapter()};
+// Pickers show every choice at once, each with its number and title.
+function pickerButton(number,title,label){
+  return '<button type="button" aria-label="'+label+' · '+title+'"><span>'+number+'</span><b>'+title+'</b></button>';
+}
+function markPicked(buttons,index){
+  buttons.forEach((b,i)=>{b.classList.toggle('selected',i===index);b.setAttribute('aria-pressed',String(i===index))});
+}
+$('chapterPicker').innerHTML=chapters.map((c,i)=>pickerButton(String(i+1).padStart(2,'0'),c.title,'Lecture '+(i+1))).join('');
+const chapterButtons=[...$('chapterPicker').children];
+chapterButtons.forEach((b,i)=>b.onclick=()=>{chapterIndex=i;renderChapter()});
 // Store the position of the source action before replacing the visible view.
 // Opening a tool only navigates. Only an explicit problem choice changes inputs.
 let lectureOrigin=null;
@@ -146,7 +156,7 @@ function openTopic(button){
   if(solve){
     const index=PROBLEMS.findIndex(p=>p.tool===tool&&p.lec===lecture&&p.num===number);
     if(index<0)return;
-    selectProblem(tool,String(index));
+    selectProblem(tool,index);
   }
   // Native Back and Forward should never reapply a problem over a student's edits.
   try{
@@ -195,7 +205,7 @@ function renderTopic([title,description,slide]){
     '</p><div class="topicFoot"><div class="source">'+pageRef(lecture,slide)+'</div>'+links+'</div></div>';
 }
 function renderChapter(){
-  $('chapterSelect').value=chapterIndex;
+  markPicked(chapterButtons,chapterIndex);
   const c=chapters[chapterIndex];
   const head='<div class="chapterHead"><div><div class="eyebrow">LECTURE '+(chapterIndex+1)+' · '+c.pages+
     ' PAGES</div><h2>'+c.title+'</h2></div><span class="chapterNum">'+String(chapterIndex+1).padStart(2,'0')+'</span></div>';
@@ -221,8 +231,13 @@ function renderProcess(event){
 }
 $('microFields').innerHTML=Object.entries(microDefaults).map(([k,v])=>field('m_'+k,microLabels[k],v,k.startsWith('nu')?'.01':'.001',k.startsWith('nu')?'-.99':k==='af'||k==='am'?'':'.001',k.startsWith('nu')?'.499':'')).join('');
 function updateMicro(){try{const c={};for(const k in microDefaults)c[k]=number('m_'+k);const v=number('vf')/100,xi=number('xi'),mass=number('mass'),model=$('microModel').value,r=microCalc(c,v,model,xi);$('vfOut').textContent=fmt(v*100,0)+'%';$('microMetrics').innerHTML=metric('Longitudinal E₁',fmt(r.E1,2),'GPa',true)+metric('Transverse E₂',fmt(r.E2,2),'GPa')+metric('Composite density',fmt(r.rho,0),'kg/m³');plot($('microChart'),[{cls:'long',fn:x=>microCalc(c,x/100,model,xi).E1},{cls:'trans',fn:x=>microCalc(c,x/100,model,xi).E2}],90,Math.ceil(Math.max(c.Ef,c.Em)/10)*10,v*100,'Fiber volume fraction (%)');$('microInsight').textContent='Fibers occupy '+fmt(v*100,1)+'% of the ply volume and carry '+fmt(r.load*100,1)+'% of the axial load.'+(v>Math.PI/4?' This volume fraction exceeds the limit for a square array of circular fibers.':'');let rows=[['G₁₂ · '+(model==='ht'?'Halpin–Tsai, ξ = '+fmt(xiShear(v),3):'strength of materials'),fmt(r.G,3)+' GPa'],['Major Poisson’s ratio ν₁₂',fmt(r.nu,4)],['Minor Poisson’s ratio ν₂₁',fmt(r.nu*r.E2/r.E1,4)],['Fiber / matrix mass fractions',fmt(r.wf*100,2)+'% / '+fmt((1-r.wf)*100,2)+'%'],['Composite volume',fmt(mass/r.rho*1e6,2)+' cm³'],['Fiber / matrix mass',fmt(mass*r.wf,3)+' / '+fmt(mass*(1-r.wf),3)+' kg'],['Fiber / matrix volume',fmt(mass/r.rho*v*1e6,2)+' / '+fmt(mass/r.rho*(1-v)*1e6,2)+' cm³'],['Thermal expansion α₁ / α₂',fmt(r.a1,3)+' / '+fmt(r.a2,3)+' μstrain/°C']];if($('rhomeasured').value!==''){const rm=number('rhomeasured');if(rm>r.rho)throw new Error('The measured density exceeds the calculated void-free density. Check both constituent densities and the fiber volume fraction.');rows.push(['Estimated void volume fraction',fmt((1-rm/r.rho)*100,2)+'%'])}$('microTable').innerHTML=rows.map(x=>tableRow(...x)).join('');const ef=c.sf/(c.Ef*1000),em=c.sm/(c.Em*1000),b=c.Em*1000*ef,den=c.sf-b,branch=c.sf*v+b*(1-v),matrix=c.sm*(1-v);if(ef>=em){$('tensileResults').innerHTML='<div class="notice warn">The model requires the fibers to break before the matrix. The failure strains are '+fmt(ef*100,3)+'% for the fibers and '+fmt(em*100,3)+'% for the matrix.</div>'}else{const vmin=(c.sm-b)/(den+c.sm),vcrit=(c.sm-b)/den;$('tensileResults').innerHTML='<div class="metrics">'+metric('Stress at fiber fracture',fmt(branch,2),'MPa',true)+metric('Minimum V<sub>f</sub>',fmt(vmin*100,2),'by volume (%)')+metric('Critical V<sub>f</sub>',fmt(vcrit*100,2),'by volume (%)')+'</div><p class="resultText">The fibers break at <b>'+fmt(ef*100,3)+'%</b> strain and the matrix at <b>'+fmt(em*100,3)+'%</b>. After fiber fracture, the remaining matrix can sustain <b>'+fmt(matrix,2)+' MPa</b> over the original area. '+(matrix>branch?'The matrix can carry additional load after the fibers break.':'The peak load occurs at first fiber fracture.')+'</p><div class="formula">$$'+EQ.tensile+'$$</div>'}setWork('microWork',()=>stepsMicro(c,v,model,xi,r,mass));$('microError').textContent=''}catch(e){$('microError').textContent=e.message;clearWork('microWork');$('microMetrics').innerHTML='';clearChart($('microChart'));$('microTable').innerHTML='';$('microInsight').textContent='Correct the input error to update the estimates.';$('tensileResults').innerHTML=''}}
-$('microReset').onclick=()=>{Object.entries(microDefaults).forEach(([k,v])=>$('m_'+k).value=v);$('vf').value=70;$('xi').value=2;$('mass').value=4;$('rhomeasured').value='';$('microModel').value='rom';updateMicro()};$$('#micro input,#micro select').forEach(e=>e.addEventListener('input',updateMicro));$('microSource').innerHTML=pageRef(7,9,'Tables 3.1–3.2 · constituent values · p. 9')+'<br>'+pageRef(7,19,'Mixture models · pp. 19–41');$('tensileSource').innerHTML=pageRef(8,4,'Tensile strength · pp. 4–7')+' · '+pageRef(8,15,'Thermal expansion · pp. 15–18');
-$('materialEditor').innerHTML='<div class="panelHeader"><h3>Material</h3><small>TABLE 2.1</small></div><label>Lamina preset<select id="laminaMaterial">'+Object.entries(names).map(([k,n])=>'<option value="'+k+'">'+n+'</option>').join('')+'</select></label><div class="fields spaced">'+field('E1','E₁ (GPa)',181,'.1','.001')+field('E2','E₂ (GPa)',10.3,'.1','.001')+field('nu','Major ν₁₂',.28,'.01','-.99','.99')+field('G','G₁₂ (GPa)',7.17,'.01','.001')+'</div><p id="presetNote" class="help"></p>';
+$('microReset').onclick=()=>{Object.entries(microDefaults).forEach(([k,v])=>$('m_'+k).value=v);$('vf').value=70;$('xi').value=2;$('mass').value=4;$('rhomeasured').value='';$('microModel').value='rom';updateMicro()};$$('#micro input').forEach(e=>e.addEventListener('input',updateMicro));$('microSource').innerHTML=pageRef(7,9,'Tables 3.1–3.2 · constituent values · p. 9')+'<br>'+pageRef(7,19,'Mixture models · pp. 19–41');$('tensileSource').innerHTML=pageRef(8,4,'Tensile strength · pp. 4–7')+' · '+pageRef(8,15,'Thermal expansion · pp. 15–18');
+$('materialEditor').innerHTML='<div class="panelHeader"><h3>Material</h3><small>TABLE 2.1</small></div><fieldset class="choice" id="laminaMaterial"><legend>Lamina preset</legend>'+Object.entries(names).map(([k,n],i)=>'<label><input type="radio" name="laminaMaterial" value="'+k+'"'+(i?'':' checked')+'><span>'+n+'</span></label>').join('')+'</fieldset><div class="fields spaced">'+field('E1','E₁ (GPa)',181,'.1','.001')+field('E2','E₂ (GPa)',10.3,'.1','.001')+field('nu','Major ν₁₂',.28,'.01','-.99','.99')+field('G','G₁₂ (GPa)',7.17,'.01','.001')+'</div><p id="presetNote" class="help"></p>';
+// Let the calculators read and set a radio group through .value, as with any other input.
+$$('.choice').forEach(group=>Object.defineProperty(group,'value',{
+  get:()=>group.querySelector(':checked').value,
+  set:v=>group.querySelectorAll('input').forEach(r=>{r.checked=r.value===String(v)})
+}));
 $('loadFields').innerHTML=field('sx','σₓ (MPa)',100,'1')+field('sy','σᵧ (MPa)',0,'1')+field('txy','τₓᵧ (MPa)',0,'1');
 $('strengthFields').innerHTML=[['Xt','Longitudinal tension','σ',1,'T',1500],['Xc','Longitudinal compression','σ',1,'C',1500],['Yt','Transverse tension','σ',2,'T',40],['Yc','Transverse compression','σ',2,'C',246],['S','In-plane shear','τ',12,'',68]].map(([k,n,s,i,sign,v])=>field(k,'<span>'+n+' <span class="sym">('+s+'<sub>'+i+'</sub>'+(sign?'<sup>'+sign+'</sup>':'')+')<sub>ult</sub></span> (MPa)</span>',v,'1','.001')).join('');
 function material(){const p={E1:number('E1'),E2:number('E2'),nu:number('nu'),G:number('G')};if(1-p.nu*p.nu*p.E2/p.E1<=0)throw new Error('Check E₁, E₂ and ν₁₂. Positive plane-stress stiffness requires 1 − ν₁₂²E₂/E₁ > 0.');return p}
@@ -247,6 +262,13 @@ function stackMaterialFor(){
 }
 let profileFrame='global';
 const MAT_SHORT={graphite:'Gr',glass:'Gl',boron:'B'};
+// Ply indices as numbered ranges, for example 1–2, 7–8.
+function plyRuns(list){
+  const runs=[];
+  for(const i of list){const r=runs[runs.length-1];if(r&&i===r[1]+1)r[1]=i;else runs.push([i,i])}
+  return runs.map(([a,b])=>a===b?a+1:(a+1)+'–'+(b+1)).join(', ');
+}
+const failedPlies=rows=>(rows.length===1?'ply ':'plies ')+plyRuns(rows.map(r=>r.ply));
 // Per-ply thickness typed in the ply list, by expanded ply position. undefined = blank = use the code's :t or the default.
 // Values are kept as the typed strings so the list can show them back; 'bad' marks text the number field cannot read.
 let plyT=[];
@@ -300,6 +322,46 @@ $('plyEditor').addEventListener('input',e=>{
   updateStack();
 });
 $('plyEditor').addEventListener('click',e=>{if(e.target.id==='plyReset'){clearPlyThickness();updateStack()}});
+// Progressive failure panel: summary, load–deformation chart, failure sequence and steps.
+function updateProgressive(p,plies,t,loads,env,crit){
+  const pf=progressiveFailure(p,plies,t,loads,env,$('twInteraction').value,crit),c=pf.cycles,loaded=loads.some(v=>v!==0);
+  $('progResults').hidden=!c.length;$('progWork').hidden=!c.length;
+  const first=c[0],last=c[c.length-1],box=$('progSummary'),done=!!last&&!pf.intact;
+  box.classList.toggle('warn',done&&last.lam<=1);
+  if(!c.length){
+    box.textContent=loaded?'No ply reaches the selected limit within the load range checked.':'Enter a force or moment to find the order in which the plies fail.';
+    clearChart($('progChart'));clearWork('progWork');return;
+  }
+  const at=lam=>['Nₓ','Nᵧ','Nₓᵧ','Mₓ','Mᵧ','Mₓᵧ'].map((n,i)=>loads[i]?n+' = '+fmt(loads[i]*lam,2)+(i<3?' N/mm':' N·mm/mm'):'').filter(Boolean).join(', '),
+    gain=done&&first.lam>0?last.lam/first.lam:NaN;
+  box.textContent=!done?'Temperature and moisture alone cause '+failedPlies(c.flatMap(x=>x.failed).sort((a,b)=>a.ply-b.ply))+' to fail. Enter a force or moment to load the remaining plies.':
+    !last.lam?'The specified temperature and moisture changes alone cause every ply to fail.':
+    (plies.length===1?'The ply fails':gain<1+1e-6?'Every ply fails':last.failed.length===1?'The last ply fails':'The last plies fail')+' at '+fmt(last.lam,3)+'× the applied loads ('+at(last.lam)+').'+
+    (plies.length===1||!gain?'':gain<1+1e-6?' The laminate has no reserve after first-ply failure.':' That is '+fmt(gain,2)+' times the first-ply failure load.')+
+    (last.lam<1?' The current loads exceed this limit.':last.lam===1?' The current loads are at this limit.':'');
+  $('progMetrics').innerHTML=metric('First-ply failure',fmt(first.lam,3)+'×','load factor λ')+metric('Last-ply failure',done?fmt(last.lam,3)+'×':'—','load factor λ',true)+metric('Failure cycles',c.length,'for '+plies.length+(plies.length===1?' ply':' plies'));
+  $('progTable').innerHTML=c.map((x,i)=>{
+    const groups=new Map();
+    x.failed.forEach(r=>{const k=r.a+'|'+(r.mat||'')+'|'+r.mode;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r)});
+    return [...groups.values()].map((g,k)=>'<tr>'+(k?'':'<td rowspan="'+groups.size+'">'+(i+1)+'</td><td class="num" rowspan="'+groups.size+'">'+fmt(x.lam,3)+'</td>')+
+      '<td>'+plyRuns(g.map(r=>r.ply))+' / '+g[0].a+'°'+(g[0].mat?' '+MAT_SHORT[g[0].mat]:'')+'</td><td>'+g[0].mode+'</td></tr>').join('');
+  }).join('');
+  // Plot the deformation that goes with the largest load. A moment M bends like a force of 6M/h at the surface.
+  const h=first.total.h,size=loads.map((v,i)=>Math.abs(v)*(i<3?1:6/h)),k=size.indexOf(Math.max(...size)),scale=k<3?1e6:1e3,
+    response=(x,lam)=>scale*(x.envOnly.response[k]+lam*(x.total.response[k]-x.envOnly.response[k])),stages=[];
+  // Cycles at the same load share one point. The states between them carry more load than the laminate can hold.
+  for(let i=0;i<c.length;i++){
+    let j=i;while(j+1<c.length&&c[j+1].lam===c[i].lam)j++;
+    const failed=c.slice(i,j+1).flatMap(x=>x.failed).sort((a,b)=>a.ply-b.ply);
+    stages.push({lam:c[i].lam,before:response(c[i],c[i].lam),after:c[j+1]?response(c[j+1],c[i].lam):null,from:i+1,to:j+1,
+      text:failedPlies(failed).replace(/^p/,'P')+(failed.length===1?' fails':' fail')});
+    i=j;
+  }
+  $('progPlot').hidden=!(loaded&&last.lam>0);
+  if($('progPlot').hidden)clearChart($('progChart'));
+  else failureChart($('progChart'),response(first,0),stages,['εₓ⁰','εᵧ⁰','γₓᵧ⁰','κₓ','κᵧ','κₓᵧ'][k],k<3?'με':'10⁻³ mm⁻¹',k<3?1:4);
+  setWork('progWork',()=>stepsProgressive(pf,loads,env,FAIL_CRITERIA[crit].replace(/^M/,'m')));
+}
 function updateStack(){try{
   let parsed;try{parsed=parseSequence($('sequence').value,$('symmetric').checked)}catch(e){clearPlyEditor();throw e}
   plyT.length=Math.min(plyT.length,parsed.length);renderPlyEditor(parsed);
@@ -330,11 +392,12 @@ function updateStack(){try{
     g.lam===0?'Ply '+(g.ply+1)+' ('+g.a+'°) reaches its limit under the specified temperature and moisture changes alone.':
     'The '+(g.surface?'bottom':'top')+' surface of ply '+(g.ply+1)+' ('+g.a+'°) reaches its limit at '+fmt(g.lam,3)+'× the applied loads. '+
     (g.lam<1?'The current loads exceed that limit.':g.lam>1?'The current loads are below that limit.':'The current loads are at that limit.');
+  updateProgressive(p,plies,t,loads,env,+$('fpfCriterion').value);
   setWork('stackWork',()=>stepsLaminate(r,loads,env));
   $('stackError').textContent='';
-}catch(e){$('stackError').textContent=e.message;clearWork('stackWork');hideInspection();['prof1','prof2','prof3'].forEach(id=>clearChart($(id)));['stackMetrics','abdMatrices','responseTable','plyResults','stackVisual','stackSummary','envResult','fpfTable'].forEach(id=>$(id).innerHTML='');$('fpfSummary').textContent='';$('stackInsight').textContent='Correct the input error to update the laminate response.'}}
+}catch(e){$('stackError').textContent=e.message;clearWork('stackWork');clearWork('progWork');$('progResults').hidden=$('progWork').hidden=true;$('progSummary').textContent='';hideInspection();['prof1','prof2','prof3','progChart'].forEach(id=>clearChart($(id)));['stackMetrics','abdMatrices','responseTable','plyResults','stackVisual','stackSummary','envResult','fpfTable'].forEach(id=>$(id).innerHTML='');$('fpfSummary').textContent='';$('stackInsight').textContent='Correct the input error to update the laminate response.'}}
 function stackEnvPreset(){const p=presets[$('stackMaterial').value];if(p){['a1','a2','b1','b2'].forEach((k,i)=>$(['alpha1','alpha2','beta1','beta2'][i]).value=p[k])}updateStack()}
-$$('#laminate input').forEach(e=>e.oninput=updateStack);$('stackMaterial').onchange=stackEnvPreset;$('fpfCriterion').onchange=updateStack;$$('[data-stack]').forEach(b=>b.onclick=()=>{$('sequence').value=b.dataset.stack;clearPlyThickness();if(b.dataset.t)$('plyThickness').value=b.dataset.t;if(b.dataset.mat){$('stackMaterial').value=b.dataset.mat;stackEnvPreset()}else updateStack()});$('stackSource').innerHTML=pageRef(9,22,'A, B, D equations · pp. 22–23')+'<br>'+pageRef(9,28,'Special laminates · pp. 28–29')+'<br>'+pageRef(9,38,'Environmental resultants · pp. 38–40');
+$$('#laminate input').forEach(e=>e.oninput=updateStack);$('stackMaterial').onchange=stackEnvPreset;$$('[data-stack]').forEach(b=>b.onclick=()=>{$('sequence').value=b.dataset.stack;clearPlyThickness();if(b.dataset.t)$('plyThickness').value=b.dataset.t;if(b.dataset.mat){$('stackMaterial').value=b.dataset.mat;stackEnvPreset()}else updateStack()});$('stackSource').innerHTML=pageRef(9,22,'A, B, D equations · pp. 22–23')+'<br>'+pageRef(9,28,'Special laminates · pp. 28–29')+'<br>'+pageRef(9,38,'Environmental resultants · pp. 38–40');$('progSource').innerHTML=pageRef(9,45,'Progressive failure · pp. 44–46');
 $('glossarySearch').oninput=renderGlossary;
 renderChapter();renderGlossary();updateMicro();updateAll();updateStack();
 function showLocation(){
@@ -343,7 +406,7 @@ function showLocation(){
   else showView(id,false,history.state?.fromLecture);
 }
 (()=>{const root=document.documentElement,sys=matchMedia('(prefers-color-scheme: dark)'),now=()=>root.dataset.theme||(sys.matches?'dark':'light');
-$('mobileTheme').onclick=$('themeBtn').onclick=()=>{const next=now()==='dark'?'light':'dark';root.dataset.theme=next;try{localStorage.setItem('compositeLabTheme',next)}catch{}}})();
+$('themeBtn').onclick=()=>{const next=now()==='dark'?'light':'dark';root.dataset.theme=next;try{localStorage.setItem('compositeLabTheme',next)}catch{}}})();
 $$('[data-frame]').forEach(b=>b.onclick=()=>{profileFrame=b.dataset.frame;$$('[data-frame]').forEach(x=>{x.classList.toggle('selected',x===b);x.setAttribute('aria-pressed',String(x===b))});updateStack()});
 $$('details.working').forEach(d=>d.addEventListener('toggle',()=>{if(d.open&&WORK[d.id])d.lastElementChild.innerHTML=WORK[d.id]()}));
 $$('[data-eq]').forEach(e=>{e.textContent='$$'+EQ[e.dataset.eq]+'$$'});
@@ -351,4 +414,4 @@ const typeset=()=>{try{renderMathInElement(document.body,{delimiters:[{left:'$$'
 showLocation();
 window.addEventListener('hashchange',showLocation);
 let typesetTimer=0;new MutationObserver(records=>{if(records.every(r=>r.target instanceof SVGElement||r.target.id==="chartTip"))return;clearTimeout(typesetTimer);typesetTimer=setTimeout(typeset,0)}).observe(document.body,{childList:true,subtree:true,characterData:true});typeset();
-window.CompositeLab={presets,firstPlyFailure,envelopePoints,plyStress,microCalc,qmatrix,qbar,localStress,localStrain,expansion,laminateCalc,failureCalc,parseSequence,solve,inverse};
+window.CompositeLab={presets,firstPlyFailure,progressiveFailure,envelopePoints,plyStress,microCalc,qmatrix,qbar,localStress,localStrain,expansion,laminateCalc,failureCalc,parseSequence,solve,inverse};

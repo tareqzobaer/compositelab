@@ -95,21 +95,25 @@ function problemBox(tool){
   const help=tool==='failure'||tool==='lamina'?'Loading a problem changes the material and stresses in both Lamina analysis and Failure theories.':
     tool==='laminate'?'Loading a problem replaces the layup and loads. Lecture 9, Problem 5 also changes the shared material.':
     'Loading a problem restores the lecture values for glass and epoxy.';
-  let h='<div class="panelHeader"><h3>Worked problems</h3><small>'+list.length+' AVAILABLE</small></div><label>'+help+'<select id="'+tool+'ProblemSel"><option value="">Choose a problem…</option>'+
-    list.map(([q,i])=>'<option value="'+i+'"'+(i===act?' selected':'')+'>Lecture '+q.lec+', Problem '+q.num+' · '+q.title+'</option>').join('')+'</select></label>';
-  if(p)h+='<p class="probText">'+p.text+'</p><p class="help">'+(p.hint?p.hint+' ':'')+'Lecture '+p.lec+', '+p.pages+'. Open “Calculation steps” for the solution.</p>';
-  el.innerHTML=h;
-  $(tool+'ProblemSel').onchange=e=>{
-    selectProblem(tool,e.target.value);
-    $(tool+'ProblemSel').focus({preventScroll:true});
-  };
+  let h='<div class="panelHeader"><h3>Worked problems</h3><small>'+list.length+' AVAILABLE</small></div><p class="help">'+help+'</p>'+
+    '<div class="picker" role="group" aria-label="Worked problems">'+
+    list.map(([q])=>pickerButton('L'+q.lec+' · P'+q.num,q.title,'Lecture '+q.lec+', problem '+q.num)).join('');
+  if(p)h+='<div class="probBody"><p class="probText">'+p.text+'</p><p class="help">'+(p.hint?p.hint+' ':'')+'Lecture '+p.lec+', '+p.pages+'. Open “Calculation steps” for the solution.</p></div>';
+  el.innerHTML=h+'</div>';
+  const buttons=[...el.querySelectorAll('.picker button')];
+  markPicked(buttons,list.findIndex(([,i])=>i===act));
+  buttons.forEach((b,n)=>b.onclick=()=>{
+    const top=b.getBoundingClientRect().top;
+    selectProblem(tool,list[n][1]);
+    const picked=el.querySelector('.selected');
+    picked.focus({preventScroll:true});
+    // On phones the text of the previous problem closes above, so hold the button in place.
+    window.scrollBy({top:picked.getBoundingClientRect().top-top,behavior:'instant'});
+  });
 }
-function selectProblem(tool,value){
-  if(value==='')delete activeProblem[tool];
-  else{
-    activeProblem[tool]=Number(value);
-    PROBLEMS[value].set();
-  }
+function selectProblem(tool,index){
+  activeProblem[tool]=index;
+  PROBLEMS[index].set();
   problemBox(tool);
 }
 ['lamina','failure','micro','laminate'].forEach(problemBox);
@@ -148,7 +152,7 @@ function browse(kind){
         renderChapter();
         showView('learn');
       }else{
-        selectProblem(row.tool,String(i));
+        selectProblem(row.tool,i);
         showView(row.tool);
       }
     };
