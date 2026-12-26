@@ -53,10 +53,11 @@ const spool=(x,y,rad,turns,cls='wound')=>circle(cls,x,y,rad)+circle('ring',x,y,r
 // Herringbone package used for continuous fiber on several slides.
 const fiberPack=(x,y,w,h)=>rect('dry',x,y,w,h)+list(Math.floor(h/9),i=>
   path('strand','M'+x+' '+(y+i*9)+'L'+(x+w/2)+' '+(y+9+i*9)+'L'+(x+w)+' '+(y+i*9)))+line('strand',x+w/2,y,x+w/2,y+h);
-// Draw the first part of a route, then moving dashes once material runs along all of it.
+// Draw the first part of a route, then moving marks once material runs along all of it.
 const grow=(cls,p,q)=>q<=0?'':trace(cls,p,q<1?{pathLength:1,'stroke-dasharray':r(q*1000)/1000+' 2'}:{});
-const flow=(p,t,speed=36)=>trace('flow',p,{'stroke-dashoffset':-(t*speed)%14});
-const feed=(cls,p,q,t,speed)=>grow(cls,p,q)+(q>=1?flow(p,t,speed):'');
+// Marks fixed to the material. moved is the distance it has traveled along the route.
+const flow=(p,moved,cls='')=>p.length?trace('flow '+cls,p,{'stroke-dashoffset':-(moved%210)}):'';
+const feed=(cls,p,q,t,speed=36)=>grow(cls,p,q)+(q>=1?flow(p,t*speed):'');
 
 const heat=(x,y,w,n,t,fade=1)=>group(list(n,i=>{
   const q=(t*.55+i*.37)%1;
@@ -77,6 +78,52 @@ function pick(p,marks,u){
   return [mix(p[i-1][0],p[i][0],q),mix(p[i-1][1],p[i][1],q)];
 }
 const section=(p,marks,a,b)=>[pick(p,marks,a),...p.filter((_,i)=>marks[i]>a&&marks[i]<b),pick(p,marks,b)];
+// Material running over rollers. A stop is [x, y] or [x, y, radius, turn], where turn is 1 for clockwise and -1 for
+// counterclockwise. The route leaves and joins each roller along a tangent. at[i] is the distance to the middle of stop i.
+function web(stops){
+  const p=[],dist=[],at=[],pull=stops.map(([,,rad=0,turn=1])=>rad*turn);
+  const heading=stops.slice(1).map(([x,y],i)=>{const [a,b]=stops[i];return Math.atan2(y-b,x-a)+Math.asin((pull[i]-pull[i+1])/Math.hypot(x-a,y-b))});
+  const add=(x,y)=>{
+    const last=p[p.length-1],step=last?Math.hypot(x-last[0],y-last[1]):0;
+    if(!last||step>.01){dist.push((dist[dist.length-1]??0)+step);p.push([x,y])}
+  };
+  stops.forEach(([x,y,rad=0,turn=1],i)=>{
+    const from=heading[i-1]??heading[i],to=heading[i]??from;
+    let sweep=((to-from)*turn%TAU+TAU)%TAU;
+    if(sweep>TAU-.01)sweep=0;
+    const n=rad?Math.ceil(sweep/.25):0;
+    for(let j=0;j<=n;j++){
+      const a=from+turn*sweep*(n?j/n:0);
+      add(x+pull[i]*Math.sin(a),y-pull[i]*Math.cos(a));
+    }
+    at.push(dist[dist.length-1]-rad*sweep/2);
+  });
+  const length=dist[dist.length-1],marks=dist.map(v=>v/length);
+  return {at,length,cut:(a,b)=>{a=Math.max(0,a);b=Math.min(length,b);return b-a>.01?section(p,marks,a/length,b/length):[]}};
+}
+// Draw a stretch of the route as far as the leading end has reached, with marks that move with the material.
+const run=(cls,route,a,b,lead,extra)=>{const p=route.cut(a,Math.min(b,lead));return p.length?trace(cls,p,extra)+flow(p,lead-Math.max(0,a)):''};
+// Turns of a roller since the material reached it.
+const rolled=(lead,at,rad)=>Math.max(0,lead-at)/(TAU*rad);
+// Outer radius and turns of a roll after winding on a length of material.
+function reel(core,thickness,length){
+  const rad=Math.sqrt(core*core+Math.max(0,length)*thickness/Math.PI);
+  return {rad,turns:(rad-core)/thickness};
+}
+// A flexible hose keeps its length and sags between its two ends.
+function hose([x1,y1],[x2,y2],length){
+  const curve=sag=>Array.from({length:17},(_,i)=>{const u=i/16;return [mix(x1,x2,u),mix(y1,y2,u)+4*sag*u*(1-u)]});
+  const size=p=>p.reduce((sum,[x,y],i)=>i?sum+Math.hypot(x-p[i-1][0],y-p[i-1][1]):0,0);
+  let low=0,high=length;
+  for(let i=0;i<12;i++){const mid=(low+high)/2;if(size(curve(mid))<length)low=mid;else high=mid}
+  return curve(low);
+}
+// Smooth motion through [time, value, rate] keys.
+function motion(keys,time){
+  let i=1;while(i<keys.length-1&&time>keys[i][0])i++;
+  const [t0,a,rateA]=keys[i-1],[t1,b,rateB]=keys[i],h=t1-t0,q=clamp((time-t0)/h);
+  return mix(a,b,ease(q))+h*q*(1-q)*((1-q)*rateA-q*rateB);
+}
 // An open mold with sloping sides. d is the distance from the mold surface, u runs from 0 to 1 across it.
 function openMold({mid,top,bottom,wide,narrow,sideways=false}){
   const k=(wide-narrow)/(bottom-top),s=Math.hypot(1,k),half=(y,d)=>wide-k*(y-top)-d*s;
@@ -88,22 +135,20 @@ function openMold({mid,top,bottom,wide,narrow,sideways=false}){
 }
 const layer=(cls,p,extra)=>p.length?shape(cls,p,extra):'';
 
-// Tow laid on a turning cylinder. route(w) gives [axial position, turns so far]. Only the near side is visible.
-function wound(route,now,from,to,y,radius,samples){
-  const turns=route(now)[1],point=(x,a)=>r(x)+' '+r(y-(typeof radius==='function'?radius(x):radius)*Math.cos(Math.PI*a));
-  let d='',lastX,lastHalf;
-  for(let i=0;i<=samples;i++){
-    const [x,laid]=route(mix(from,to,i/samples)),half=2*(turns-laid);
-    const band=Math.floor(half),front=band%2===0;
-    // Include the exact silhouette between samples so rotating turns don't blink at the edges.
-    if(i&&band!==Math.floor(lastHalf)){
-      const edge=mix(lastX,x,(lastHalf-band-1)/(lastHalf-half));
-      d+=(front?'M':'L')+point(edge,band+1);
-    }
-    if(front)d+=(i?'L':'M')+point(x,half);
-    lastX=x;lastHalf=half;
+// Material laid on a turning cylinder. It touches down at the middle of the front, where it runs straight on from the
+// free length above, and the front of the cylinder moves down. route(n) gives the axial position laid at turn n.
+// Returns the visible stretches as [x, y, n] points, oldest first. bow shows the cylinder slightly from its right end.
+function laid(route,now,end,y,radius,bow=0){
+  const parts=[];
+  for(let k=Math.ceil(now);k>=0;k--){
+    const a=Math.max(0,now-k-.25),b=Math.min(end,now-k+.25);
+    if(b-a<.001)continue;
+    parts.push(Array.from({length:15},(_,i)=>{
+      const n=mix(a,b,i/14),angle=TAU*(now-n+.25),x=route(n);
+      return [x-bow*Math.sin(angle),y-radius(x,n)*Math.cos(angle),n];
+    }));
   }
-  return d;
+  return parts;
 }
 
 // Slab in oblique projection: front face, top and right side. Fibers run into the page (dots) or across it (lines).
@@ -122,6 +167,8 @@ function slab(cls,x,y,w,h,dx,dy,{fibers='',extra,dots=6,top=false}={}){
 function glassFiber({step,p,t,on,smooth}){
   const melt=smooth(1,.1,.8),draw=smooth(2,.05,.8),gather=smooth(4,0,.15),wind=on(4,.2,.72),dry=on(4,.74,1);
   const running=1-on(4,.72,.75),sized=on(3,.04,.36)*running;
+  // Gravity feeds the filaments at first. Then the forming tube pulls them at the speed of its surface.
+  const turns=7*wind,windTime=4.68,drawn=60*(t-windTime*wind)+TAU*38*turns;
   let o='';
   // Feedstock drops through the hopper into the furnace.
   const feedOn=step===0?1:step===1?1-on(1,0,.3):0;
@@ -138,14 +185,17 @@ function glassFiber({step,p,t,on,smooth}){
   // Show a sample of the orifices. Keep the filaments separate until after sizing.
   o+=rect('steel',171,124,158,8)+list(15,i=>circle('handle',177+i*146/14,130,1.8));
   if(draw>0){
-    o+='<defs><linearGradient id="cooling" gradientUnits="userSpaceOnUse" x1="0" y1="132" x2="0" y2="190"><stop class="hotStop"/><stop offset="1" class="fiberStop"/></linearGradient></defs>';
-    o+=list(15,i=>{
-      const x=177+i*146/14,end=250+(i-7)*6*(1-gather);
-      return line('filament',x,132,mix(x,end,draw),mix(132,214,draw),{stroke:'url(#cooling)'})+
-        (draw>=1&&running?line('flow',x,132,end,214,{'stroke-dashoffset':-(t*60+i*5)%14}):'');
-    });
+    // A falling drop of glass starts each filament. Until they are gathered, the filaments run on out of view.
+    const tip=mix(132,240,draw);
+    o+='<defs><linearGradient id="cooling" gradientUnits="userSpaceOnUse" x1="0" y1="132" x2="0" y2="214"><stop class="hotStop"/><stop offset=".7" class="fiberStop"/><stop offset="1" class="fiberStop" stop-opacity="'+r(gather)+'"/></linearGradient></defs>';
+    o+=group(list(15,i=>{
+      const x=177+i*146/14,end=250+(i-7)*6*(1-gather),q=(Math.min(tip,214)-132)/82;
+      return line('filament',x,132,mix(x,end,q),mix(132,214,q),{stroke:'url(#cooling)'})+
+        (tip<214?circle('drop',mix(x,end,(tip-132)/82),tip,2.4,{...blend('heat','green',seg(tip,132,190)),opacity:1-seg(tip,190,214)}):'')+
+        (draw>=1&&running?line('flow long',x,132,end,214,{'stroke-dashoffset':-(drawn+i*7)%30,opacity:mix(.5,.9,gather)}):'');
+    }),{fade:mix(.3,1,running)});
   }
-  if(gather>0)o+=group(rect('steel',243,214,14,12,1),{fade:gather});
+  if(gather>0)o+=group(rect('steel',243,214,14,12,1),{fade:gather*mix(.3,1,running)});
   // Sizing spray.
   // Parts that come later in the process stay faint until they are reached.
   o+=group(path('steel','M318 172L404 197Q398 210 402 216L313 188Z'),{fade:Math.max(.3,sized)});
@@ -155,19 +205,19 @@ function glassFiber({step,p,t,on,smooth}){
       return circle('drop',mix(312,mix(194,280,scatter(i+7)),q),mix(180,150+scatter(i+2)*52,q),1.8,{opacity:1-q*.6});
     }),{fade:sized});
   }
-  // Strand wound on the forming tube, then dried.
+  // Strand wound on the forming tube, then dried. A guide just above the tube moves the strand from side to side.
   const barrel=x=>mix(25,42,Math.sqrt(clamp(1-((x-318)/103)**2)));
   const outline=(sign)=>Array.from({length:21},(_,i)=>{const x=215+i*10.3;return [x,310+sign*barrel(x)]});
   {
-    const fade=Math.max(.3,on(4,0,.08));
-    const route=w=>[318+78*Math.sin(w*TAU*.9-1.2),w*9],now=wind;
+    const fade=Math.max(.3,on(4,0,.08)),cycle=TAU*.13;
+    const route=n=>318+78*Math.sin(n*cycle-1.2),slope=78*cycle*Math.cos(turns*cycle-1.2);
     let tube=rect('steel',178,288,40,44,5)+rect('steel',418,288,36,44,5)+shape('tube',[...outline(-1),...outline(1).reverse()]);
-    if(now>0){
-      const d=wound(route,now,0,now,310,barrel,Math.ceil(now*190)+2);
-      tube+=path('towEdge',d)+path('tow thin',d);
+    tube+=laid(route,turns,turns,310,barrel).map(q=>trace('towEdge',q)+trace('tow',q)).join('');
+    const cx=route(turns),guide=cx+48*slope/(TAU*barrel(cx));
+    if(gather===1&&running){
+      const strand=[[250,226],[guide,262],[cx,310]],q=on(4,.15,.2);
+      tube+=group(grow('fiber',strand,q)+(q>=1?flow(strand,drawn,'long'):'')+circle('ring',guide,262,4),{fade:running});
     }
-    const [cx]=route(now);
-    if(gather===1&&running)tube+=group(grow('fiber',[[250,226],[cx,310-barrel(cx)]],on(4,.15,.2)),{fade:running});
     if(step===4&&dry>0)tube+=rect('oven',166,265,304,92,6)+heat(215,300,206,9,t,Math.sin(dry*Math.PI)**.4);
     o+=group(tube,{fade});
   }
@@ -190,6 +240,12 @@ function glassFiber({step,p,t,on,smooth}){
 }
 
 // Hand lay-up, slide 6.
+// The cup tips about its lip. The resin inside stays level with the lip, so less is left as the cup tips further.
+function cup(x,y,tilt){
+  const w=34,h=46,drop=w*Math.tan(tilt);
+  const resin=drop<h?[[0,0],[0,h],[-w,h],[-w,drop]]:[[0,0],[0,h],[-h/Math.tan(tilt),h]];
+  return group(trace('glass',[[0,0],[0,h],[-w,h],[-w,0]])+shape('stream',resin)+trace('outline',[[0,0],[0,h],[-w,h],[-w,0]]),{x,y,turn:tilt*360/TAU});
+}
 function handLayup({step,p,t,on,smooth}){
   const m=openMold({mid:300,top:170,bottom:262,wide:122,narrow:84}),T=9,base=7;
   const cured=smooth(3,0,.55),lift=-110*smooth(3,.64,1),raise=pts=>pts.map(([x,y])=>[x,y+lift]);
@@ -232,8 +288,7 @@ function handLayup({step,p,t,on,smooth}){
   const pouring=wet.findIndex(q=>q>0&&q<1);
   if(pouring!==-1){
     const [x,y]=m.point(wet[pouring],base+T*(pouring+1));
-    o+=rect('stream',x-3,78,6,y-78)+group(shape('glass',[[-46,-34],[0,-34],[0,0],[-46,0]])+
-      shape('stream',[[-46,-5],[0,-27],[0,0],[-46,0]]),{x,y:80,turn:26})+words(x,24,'Resin');
+    o+=trace('resinLine',Array.from({length:13},(_,i)=>{const q=i/12;return [x-9*(1-q),mix(66,y-2,q*q)]}))+cup(x-9,66,mix(.5,1.25,wet[pouring]))+words(x-26,22,'Resin');
   }
   if(step===2){
     const active=rolls.findIndex(q=>q>0&&q<1);
@@ -259,18 +314,26 @@ function sprayUp({step,p,t,on,smooth}){
   const cured=smooth(3,.05,.8),passes=on(1,.06,1)*3,squeeze=mix(1,.7,ease(on(2,.02,.95))),full=21;
   const solid=blend('resin','ply-hi',cured);
   let o=shape('tool',[[455,24],...m.edge(0),[455,276],[545,276],[545,24]])+layer('gel',m.strip(0,base));
-  // Supply lines to the gun.
-  const pipes=[[[51,232],[51,97],[236,97]],[[113,232],[113,150],[230,150]],[[175,232],[175,203],[236,203]]];
+  // Laminate position under the spray. The gun turns about its wrist to follow it.
+  const aimAt=q=>{const k=Math.min(2,Math.floor(q));return k%2?1-q+k:q-k};
+  const pass=Math.min(2,Math.floor(passes)),aim=aimAt(passes),wrist=[235,150];
+  const target=u=>m.point(clamp(u),base+(pass+.5)*full/3);
+  const angleAt=u=>{const [x,y]=m.point(clamp(u),base+10);return Math.atan2(y-wrist[1],x-wrist[0])},turn=angleAt(aim);
+  const place=(x,y,a=turn)=>[wrist[0]+x*Math.cos(a)-y*Math.sin(a),wrist[1]+x*Math.sin(a)+y*Math.cos(a)];
+  // Supply lines. Fixed pipes end in short flexible hoses, so the gun can turn.
+  const pipes=[[[51,232],[51,97],[178,97]],[[113,232],[113,150],[178,150]],[[175,232],[175,203],[184,203]]].map((q,i)=>{
+    const a=q[2],b=place(-4,(i-1)*40),c=place(-24,(i-1)*40),bend=[a[0]+22,a[1]];
+    return [...q,...Array.from({length:8},(_,j)=>{const v=(j+1)/8,w=1-v;return [0,1].map(k=>w*w*w*a[k]+3*w*w*v*bend[k]+3*w*v*v*c[k]+v*v*v*b[k])})];
+  });
   const resinOn=on(1,0,.06),roving=on(0,.04,.5),gunOut=on(2,0,.08),show=1-gunOut*.65;
   let gun=rect('tank',30,232,42,58,2)+rect('tank',154,232,42,58,2)+fiberPack(92,232,42,58)+pipes.map(q=>trace('pipe',q)).join('');
   gun+=pipes.map((q,i)=>i===1?(step===1||step===0?feed('fiber',q,roving,t,50):trace('fiber',q)):step===1?feed('resinLine',q,resinOn,t,50):step>1?trace('resinLine',q):'').join('');
-  gun+=group(rect('gun',-14,-9,28,18,2),{x:247,y:98,turn:14})+rect('gun',229,140,26,20,2)+group(rect('gun',-14,-9,28,18,2),{x:247,y:202,turn:-14});
-  const spin=step===1?t*2:0;
-  gun+=[140,160].map((y,i)=>group(list(8,k=>line('blade',0,0,10*Math.cos(k*TAU/8),10*Math.sin(k*TAU/8)))+circle('gun',0,0,5),{x:267,y,turn:(i?-1:1)*spin*360})).join('');
+  // The two chopper wheels turn toward each other and drive the roving out at the speed it is fed.
+  const spin=step===1?t*50/(TAU*10):0;
+  gun+=group(rect('steel',-3,-40,6,80)+[-1,1].map(k=>group(rect('gun',-10,-8,30,16,2),{y:k*40,turn:-k*14})).join('')+rect('gun',-8,-10,26,20,2)+
+    [-1,1].map(k=>group(list(8,j=>line('blade',0,0,10*Math.cos(j*TAU/8),10*Math.sin(j*TAU/8)))+circle('gun',0,0,5),{x:29,y:k*10,turn:k*spin*360})).join(''),{x:wrist[0],y:wrist[1],turn:turn*360/TAU});
   o+=group(gun,{fade:show});
   // Laminate built from resin and randomly oriented chopped fiber.
-  const pass=Math.min(2,Math.floor(passes)),aim=step===1?(pass%2?1-passes+pass:passes-pass):.5;
-  const target=u=>m.point(clamp(u),base+(pass+.5)*full/3);
   if(step>=1){
     for(let k=0;k<3;k++){
       const c=clamp(passes-k);if(c<=0)continue;
@@ -291,59 +354,58 @@ function sprayUp({step,p,t,on,smooth}){
   }
   if(step===1&&resinOn===1&&passes<3){
     const edge=Array.from({length:13},(_,i)=>target(aim+(i-6)*.024));
-    o+=shape('mist',[[259,102],...edge,[259,198]],{opacity:.45});
+    o+=[-1,1].map(k=>shape('mist',[place(21,k*33),...edge,place(20,k*37)],{opacity:.32})).join('');
+    // Each chopped strand flies straight from where the gun pointed when it was cut.
     o+=list(46,i=>{
-      const q=(t*(.9+.3*scatter(i))+scatter(i+80))%1,[tx,ty]=target(aim+(scatter(i+20)-.5)*.27);
-      const x=mix(276,tx,q),y=mix(150,ty,q),a=scatter(i+50)*Math.PI+t*3;
+      const q=(t*2.6+scatter(i+80))%1,cutAt=passes-q*3/(2.6*8.46);
+      if(cutAt<0)return '';
+      const u=aimAt(cutAt),[sx,sy]=place(42,0,angleAt(u)),[tx,ty]=target(u+(scatter(i+20)-.5)*.27);
+      const x=mix(sx,tx,q),y=mix(sy,ty,q),a=scatter(i+50)*Math.PI+t*3;
       return line('chip',x-4*Math.cos(a),y-4*Math.sin(a),x+4*Math.cos(a),y+4*Math.sin(a));
     });
-    o+=label(220,42,'Chopped roving',294,150+(target(aim)[1]-150)*.09);
+    o+=label(236,34,'Chopped roving',...place(66,0));
   }
   if(step===2){
     const u=.5-.44*Math.cos(on(2,.06,.96)*TAU),[x,y]=m.point(u,base+full*squeeze+13);
     o+=handRoller(x,y,-90+30*(u-.5),-3*u,gunOut);
   }
-  if(step===0)o+=label(134,318,'Continuous strand roving',113,291)+label(330,238,'Chopper / spray gun',267,160);
+  if(step===0)o+=label(134,318,'Continuous strand roving',113,291)+label(300,258,'Chopper / spray gun',...place(29,10));
   if(step===1)o+=words(113,322,'Catalyzed resin')+line('lead',78,306,53,292)+line('lead',148,306,173,292)+label(400,26,'Laminate',...m.point(.05,base+3))+label(500,308,'Contact mold',515,277);
   if(step===2)o+=label(330,300,'Roller densifies the layers',...m.point(.93,base+12));
   if(step===3)o+=clock(330,116,t*.8)+words(330,170,'Curing')+label(400,308,'Gel coat',...m.point(.97,2));
   return o;
 }
 
-// Prepreg manufacturing line, slide 10.
+// Prepreg manufacturing line, slide 10. The whole line moves together: "lead" is how far the front of the fiber has come.
 function prepregLine(frame){
   if(frame.step>=4)return autoclave(frame);
   const {step,t,on}=frame;
-  const packs=[[38,232],[84,236],[130,240]],T=[0,1,2].map(i=>[[packs[i][0],packs[i][1]-17],[170,215+i*5],[222,220]]);
-  const dry=[[222,220],[258,220],[264,226],[264,290]],bath=[[264,290],[270,296],[304,296],[310,290],[310,228]];
-  const hot=[[310,184],[310,64],[316,58],[402,58],[408,64],[408,184]];
-  const out=[[408,184],[408,252],[414,258],[458,258],[464,254],[490,218],[497,216],[538,240]];
-  const film=[[545,125],[573,125],[579,131],[560,230]];
-  const turning=k=>on(k,.3,.31)>0||step>k?t:0;
+  const packs=[[38,232],[84,236],[130,240]];
+  const threaded=roll=>web([[222,220],[258,226,6],[270,290,6,-1],[304,290,6,-1],[316,64,6],[402,64,6],[414,252,6,-1],[458,252,6,-1],[493,224,6],[548,234,roll]]);
+  const base=threaded(12),[,r1,dip,r3,r4,r5,r6,r7,r8]=base.at,end=base.length,meter=r3+62,exit=r5+120;
+  const lead=-184+(184+r1)*on(0,.03,1)+(meter-r1)*on(1)+(exit-meter)*on(2)+(end-exit+250)*on(3);
+  const take=reel(12,5,lead-end),route=threaded(take.rad);
   let o='';
   // Fiber packages and collimator.
-  packs.forEach(([x,y])=>o+=spool(x,y,17,turning(0)*.35));
-  T.forEach((q,i)=>o+=feed('fiber',q,on(0,.04+i*.05,.5+i*.05),t));
+  packs.forEach(([x,y])=>o+=spool(x,y,17,(lead+184)/(TAU*17)));
+  packs.forEach(([x,y],i)=>{const q=web([[x,y,17],[170,215+i*5],[222,220]]);o+=run('fiber',q,0,q.length,lead+q.length)});
   o+=rect('steel',166,205,58,32,2)+list(3,i=>line('spoke',172,213+i*8,218,213+i*8));
   // Resin solution.
   o+=rect('bath',240,266,94,44,2)+rect('stream',242,278,90,31,1,{opacity:.75});
-  o+=feed('fiber',dry,on(0,.7,1),t);
-  o+=feed('resinLine',bath,on(1,.02,.68),t);
-  o+=roller(258,226,6,turning(0))+roller(270,290,6,-turning(1))+roller(304,290,6,-turning(1));
-  o+=shape('steel',[[299,216],[307,228],[299,240]])+shape('steel',[[321,216],[313,228],[321,240]]);
-  // The heating elements partially cure the resin.
+  // The metering device scrapes off the excess resin. The heating elements then partially cure the rest.
+  const cured=x=>({style:'stroke:color-mix(in srgb,var(--resin) '+(100-x)+'%,var(--ply-hi))'});
+  o+=run('fiber',route,0,dip,lead)+run('resinLine thick',route,dip,meter,lead);
+  o+=roller(258,226,6,rolled(lead,r1,6))+roller(270,290,6,-rolled(lead,dip,6))+roller(304,290,6,-rolled(lead,r3,6));
   const glow=step===2?1:step>2?.55:0;
   o+=[[291,92],[389,92]].map(([x,y])=>rect('steel',x,y,38,92,2)+rect('glow',x+4,y+4,30,84,1,{fill:'var(--heat)',opacity:.3*glow})).join('');
-  o+=feed('resinLine',[[310,228],hot[0]],on(1,.68,1),t);
-  o+=feed('resinLine',hot,on(2,0,.96),t);
+  o+=run('resinLine',route,meter,r4-60,lead)+run('resinLine',route,r4-60,r5+60,lead,cured(22))+run('resinLine',route,r5+60,end+99,lead,cured(50));
+  o+=shape('steel',[[299,216],[307,228],[299,240]])+shape('steel',[[321,216],[313,228],[321,240]]);
   if(glow)o+=heat(291,176,38,3,t,glow)+heat(389,176,38,3,t+1,glow)+heat(291,130,38,3,t+2,glow)+heat(389,130,38,3,t+3,glow);
-  o+=roller(316,64,6,turning(2))+roller(402,64,6,turning(2));
-  // Release film meets the prepreg on the take-up roll.
-  const laid=on(3,.04,.5),filmed=on(3,.1,.5),rolled=on(3,.5,1);
-  o+=feed('prepreg',out,laid,t);
-  o+=roller(414,252,6,-turning(3))+roller(458,252,6,-turning(3))+roller(493,224,6,turning(3));
-  o+=feed('film',film,filmed,t)+spool(545,140,15,step===3?t*.4:0,'filmRoll')+roller(573,131,6,step===3?t:0);
-  o+=(rolled>0?circle('prepregRoll',548,234,12+rolled*15)+list(3,i=>circle('ring',548,234,12+i*4*rolled)):circle('steel',548,234,12))+roller(548,234,8,step===3?-t*.4:0);
+  o+=roller(316,64,6,rolled(lead,r4,6))+roller(402,64,6,rolled(lead,r5,6))+roller(414,252,6,-rolled(lead,r6,6))+roller(458,252,6,-rolled(lead,r7,6))+roller(493,224,6,rolled(lead,r8,6));
+  // Release film meets the prepreg on the take-up roll, where both surfaces move the same way.
+  const film=web([[545,140,15],[573,131,6],[548,234,take.rad]]),fed=lead-end+film.length,supply=15-3*clamp(fed/330);
+  o+=run('film',film,0,film.length,step===3?fed:0)+spool(545,140,supply,step===3?Math.max(0,fed)/(TAU*15):0,'filmRoll')+roller(573,131,6,step===3?rolled(fed,film.at[1],6):0);
+  o+=(lead>end?circle('prepregRoll',548,234,take.rad)+list(Math.floor((take.rad-12)/4),i=>circle('ring',548,234,14+i*4)):circle('steel',548,234,12))+roller(548,234,8,take.turns);
   if(step===0)o+=label(84,284,'Fiber package',84,256)+label(196,176,'Fiber collimator',196,204);
   if(step===1)o+=words(287,332,'Resin solution')+label(268,184,'Metering device',303,224,'end');
   if(step===2)o+=words(359,34,'Controlled heating elements')+(on(2)>.87?words(407,214,'Partially cured','middle','small'):'');
@@ -358,7 +420,7 @@ function autoclave({step,p,t,on,smooth}){
   const hot=smooth(6,.18,.36)*(1-smooth(6,.69,.94)),cure=smooth(6,.35,.72);
   const h=16-3*vac-2*cure,base=218,top=base-3*h;
   let o=group(rect('steel',46,54,508,228,80)+rect('glass',58,66,484,204,68)+
-    rect('oven',60,68,480,200,66,{opacity:hot})+heat(140,126,320,10,t,hot)+heat(140,269,320,10,t+1,hot),{fade:vessel});
+    rect('oven',60,68,480,200,66,{opacity:hot})+rect('steel',160,236,12,30)+rect('steel',428,236,12,30)+heat(140,126,320,10,t,hot)+heat(140,269,320,10,t+1,hot),{fade:vessel});
   o+=rect('steel',106,220,388,16,3)+rect('gel',116,base,368,2);
   for(let i=0;i<3;i++){
     const q=clamp(on(4)*3-i),drop=ease(seg(q,0,.48)),roll=seg(q,.48,.96);
@@ -377,69 +439,111 @@ function autoclave({step,p,t,on,smooth}){
     if(p===1)o+=words(300,34,'Example lay-up  ·  0° / 90° / 0°');
     return o+label(146,292,'Release agent',146,219)+label(410,292,'Tool plate',410,232);
   }
-  const roof=top-12-42*(1-vac),port=408;
+  const roof=top-12-42*(1-vac),port=408,tube=hose([port,roof-8],[567,86],182);
   o+=group(rect('foil',161,top-7,278,7,2)+
     path('bag','M126 218 Q144 '+roof+' 170 '+roof+' H430 Q456 '+roof+' 474 218Z')+
     rect('handle',121,211,16,8,2)+rect('handle',463,211,16,8,2)+
-    trace('hoseWide',[[port,roof],[port,roof-12],[567,roof-12],[567,86]])+
-    rect('steel',port-7,roof-6,14,8,2)+circle('dial',567,69,17)+
+    trace('hoseWide',tube)+rect('steel',port-7,roof-8,14,10,2)+circle('dial',567,69,17)+
     line('hand',567,69,567+12*Math.cos(3.5*vac),69-12*Math.sin(3.5*vac)),{fade:bag});
   if(step===5){
     o+=group(label(156,53,'Vacuum bag',188,roof)+label(438,42,'Vacuum port',port,roof-3)+
       label(290,292,'Breather layer',280,top-4),{fade:bag});
-    if(vac>0&&vac<1)o+=list(7,i=>circle('air',port+((t*55+i*22)%154),roof-12,2));
+    if(vac>0&&vac<1)o+=list(7,i=>{const [x,y]=pick(tube,measure(tube),(t*.35+i/7)%1);return circle('air',x,y,2)});
   }else{
-    o+=group(list(4,i=>arrow(196+i*69,104,196+i*69,roof-5)),{fade:load})+
+    // Gas pressure acts on every side of the bag.
+    o+=group(list(4,i=>arrow(196+i*62,104,196+i*62,roof-5))+arrow(88,196,130,196)+arrow(512,196,470,196),{fade:load})+
       words(300,33,'Autoclave')+words(300,318,p<.18?'Bagged lay-up':p<.69?'Heat and pressure':p<.95?'Gradual cooling':'Cured laminate');
   }
   return o;
 }
 
 // Filament winding, slide 13. The helical and hoop layers follow the vessel on slide 14.
-const windingPlan=[[0,130,0],[1,410,3.5],[1.1,410,3.9],[2,130,7.4],[2.1,130,7.9],[3,410,11.4],[3.1,410,11.75],[4,130,15.25],[4.15,130,15.7],[5.4,268,29.5]];
-function windingRoute(w){
-  let i=1;while(i<windingPlan.length-1&&w>windingPlan[i][0])i++;
-  const a=windingPlan[i-1],b=windingPlan[i],q=clamp((w-a[0])/(b[0]-a[0]));
-  return [mix(a[1],b[1],q),mix(a[2],b[2],q)];
+// One sweep along the mandrel: distance and rate per turn after n turns. The band turns back gradually at each end.
+function sweep(n,pitch,total,turnaround){
+  const half=turnaround/2;
+  return n<half?[pitch*n*n/turnaround,2*pitch*n/turnaround]:n>total-half?
+    [pitch*(total-half)-pitch*(total-n)**2/turnaround,2*pitch*(total-n)/turnaround]:[pitch*(n-half/2),pitch];
 }
+// Four helical sweeps, then one hoop sweep that advances by the width of the band each turn.
+const winding=(()=>{
+  const from=135,travel=270,band=14,sweeps=4,each=2.75,end=.9,helical=sweeps*each,hoop=travel/band+.25;
+  return {band,helical,total:helical+hoop,at(n){
+    if(n>=helical){const [x,rate]=sweep(Math.min(hoop,n-helical),band,hoop,.5);return [from+x,rate]}
+    const k=Math.floor(n/each),[x,rate]=sweep(n-k*each,travel/(each-end/2),each,end);
+    return k%2?[from+travel-x,-rate]:[from+x,rate];
+  }};
+})();
+const ribbon=(left,right)=>shape('band',[...left,...right.slice().reverse()])+trace('bandEdge',left)+trace('bandEdge',right);
 function filamentWinding({step,p,t,on,smooth}){
-  const y=250,R=31,w=step<1?0:step===1?p:p<.55&&step===2?mix(1,4.1,p/.55):step===2?mix(4.1,5.4,on(2,.55,1)):5.4;
-  const [cx,turns]=windingRoute(w),ahead=(windingRoute(w+.05)[0]-windingRoute(w-.05)[0])/28,eye=cx+42*Math.max(-1,Math.min(1,ahead));
-  const cured=smooth(3,.12,.55),away=smooth(3,.68,1),supply=1-on(3,0,.1),oven=Math.min(on(3,.04,.14),1-on(3,.56,.66));
-  let o='';
-  // Mandrel, drawn with broken ends as on the slide.
-  const shift=-500*away,left=64+shift,right=476+shift;
-  o+=path('tube','M'+left+' '+(y-R)+'H'+right+'q9 '+R*.5+' 0 '+R+'q-9 '+R*.5+' 0 '+R+'H'+left+'q-9 -'+R*.5+' 0 -'+R+'q9 -'+R*.5+' 0 -'+R+'Z');
-  o+=list(3,k=>{const a=(turns+k/3)*TAU;return Math.sin(a)>0?line('spoke',left+5,y-R*Math.cos(a),right-5,y-R*Math.cos(a),{opacity:.45*Math.sin(a)}):''});
-  // Finished tube around the mandrel.
-  if(cured>0)o+=path('cured','M124 '+(y-R-4)+'H416a8 '+(R+4)+' 0 0 1 0 '+(2*R+8)+'H124a8 '+(R+4)+' 0 0 1 0 -'+(2*R+8)+'Z',{opacity:cured});
-  // Each pass sits on the ones before it. Tows cross between helical passes and lie side by side in a hoop layer.
-  const passes=[[0,1.1,R],[1.1,2.1,R+1],[2.1,3.1,R+2],[3.1,4.15,R+3],[4.15,5.4,R+4]];
-  o+='<g style="--towColor:color-mix(in srgb,var(--ply-edge) '+Math.round(cured*100)+'%,var(--green))">'+passes.map(([a,b,rad])=>{
-    if(w<=a)return '';
-    const d=wound(windingRoute,w,a,Math.min(b,w),y,rad,Math.ceil((windingRoute(Math.min(b,w))[1]-windingRoute(a)[1])*18)+2);
-    return path('towEdge',d)+path('tow',d);
-  }).join('')+'</g>';
-  if(cured>0)o+=group(node('ellipse','cured',{cx:416,cy:y,rx:9,ry:R+4})+node('ellipse',right>416?'tube':'hollow',{cx:416,cy:y,rx:6.5,ry:R-2}),{fade:cured});
-  // Traversing carriage, resin-impregnated fibers and the tow under tension.
+  const y=246,R=33,bow=7,around=TAU*R,payout=112,{band,helical,total}=winding;
+  // The mandrel turns throughout winding and keeps turning in the oven so the resin does not sag.
+  const wound=motion([[0,0,0],[7,2.75,.6],[15,helical,1.5],[25,total,0]],7*on(1)+18*on(2)),turned=wound+1.5*smooth(3,.04,.56);
+  const [contact,rate]=winding.at(wound),cured=smooth(3,.12,.5),clear=smooth(3,.6,.68),away=smooth(3,.7,1);
+  const supply=1-on(3,0,.05),oven=Math.min(on(3,.05,.12),1-on(3,.54,.6));
+  const layers=n=>R+.5+1.8*Math.min(1,n/helical)+1.7*seg(n,helical,helical+1),wall=layers(total);
+  const colors='--towColor:color-mix(in srgb,var(--ply-hi) '+Math.round(cured*100)+'%,color-mix(in srgb,var(--resin) 82%,var(--green)))';
+  // A tangent from the mandrel sets the payout position, so the carriage leads the band and passes it at each end.
+  const eye=contact-bow+rate*(y-payout)/around;
+  const shift=-500*away,left=100+shift,right=440+shift,face=412;
+  let o=rect('steel',8,306,584,8,1);
+  // Drive and mandrel.
+  if(clear)o+=group(rect('steel',118,y-R-18,9,78+R)+[190,350].map(x=>shape('steel',[[x-18,306],[x+18,306],[x+11,y+wall],[x-11,y+wall]])).join(''),{fade:clear});
+  o+=rect('steel',14+shift,204,44,102,3)+rect('steel',58+shift,226,14,40,2)+rect('steel',72+shift,y-6,34,12);
+  const ends=(x1,x2,cls,rad)=>path(cls,'M'+r(x1)+' '+(y-rad)+'H'+r(x2)+'a'+bow+' '+rad+' 0 0 1 0 '+2*rad+'H'+r(x1)+'a'+bow+' '+rad+' 0 0 1 0 '+-2*rad+'Z');
+  // Lines along the mandrel and spokes on its end show the rotation.
+  const lines=(x1,x2)=>list(4,k=>{
+    const a=(turned+k/4)*TAU,dx=-bow*Math.sin(a),dy=-R*Math.cos(a);
+    return Math.sin(a)>0?line('spoke',x1+dx,y+dy,x2+dx,y+dy,{opacity:.45*Math.sin(a)}):'';
+  });
+  const endFace=node('ellipse','tube shaded',{cx:right,cy:y,rx:bow,ry:R})+list(4,k=>{
+    const a=(turned+k/4)*TAU;return line('spoke',right,y,right-bow*.8*Math.sin(a),y-R*.8*Math.cos(a));
+  })+rect('steel',right,y-6,40,12);
+  o+=ends(left,right,'tube',R)+lines(left,right)+endFace;
+  if(step<3)o+=path('push','M462 '+(y-20)+'A7 20 0 0 0 462 '+(y+20),{style:'fill:none'})+shape('pushHead',[[472,y+21],[461,y+14],[462,y+26]]);
+  // Tailstock. It backs away before the mandrel is withdrawn.
+  o+=group(shape('steel',[[476,y],[492,y-11],[492,y+11]])+rect('steel',492,212,36,94,3),{x:56*clear});
+  // The band is drawn as a flat strip, so it narrows toward the edges of the mandrel and never sticks out past them.
+  const strip=laid(n=>winding.at(n)[0],turned,wound,y,(x,n)=>layers(n),bow).map(q=>{
+    const width=([, ,n])=>band*1.03*Math.hypot(1,winding.at(n)[1]/around)/2;
+    const edge=s=>q.map(v=>[v[0]+s*width(v),v[1]]);
+    return ribbon(edge(-1),edge(1))+trace('bandFiber',edge(-.4))+trace('bandFiber',edge(.4));
+  }).join('');
+  o+='<g style="'+colors+'">'+(cured>0?group(ends(128,face,'band',wall),{fade:cured}):'')+strip+'</g>';
+  if(cured>0){
+    // End of the finished tube, with the mandrel or the hollow bore inside it.
+    let end=node('ellipse','cured',{cx:face,cy:y,rx:bow*wall/R,ry:wall});
+    if(right>face)end+=path('tube','M'+face+' '+(y-R)+'H'+r(right)+'V'+(y+R)+'H'+face+'a'+bow+' '+R+' 0 0 1 0 '+-2*R+'Z')+lines(face,right)+endFace;
+    else end+=node('ellipse','hollow',{cx:face,cy:y,rx:bow,ry:R})+(right+40>face?rect('steel',face,y-6,right+40-face,12):'');
+    o+=group(end,{fade:cured});
+  }
   if(supply>0){
-    const run=on(0,.03,.34),wet=on(0,.34,.7);
-    let c=rect('bath',eye+44,32,88,40,2)+rect('stream',eye+46,45,84,25,1,{opacity:.68});
-    c+=list(5,i=>grow('fiber',[[eye+132+i*2,12],[eye+92+i*3,57]],run)+
-      grow('resinThin',[[eye+92+i*3,57],[eye+74+i*2,57],[eye+54+i*2,25],[eye+6+i*3,90]],wet));
-    c+=roller(eye+88,50,7,t*.45)+roller(eye+52,31,6,-t*.45);
-    c+=shape('steel',[[eye-44,108],[eye-4,84],[eye+88,84],[eye+48,108]])+rect('steel',eye-44,108,92,15)+shape('steel shaded',[[eye+48,108],[eye+88,84],[eye+88,99],[eye+48,123]]);
-    const radius=passes.find(([,end])=>w<=end)[2];
-    const tow=[[eye,122],[cx,y-radius]],pull=on(0,.7,1);
-    c+=grow('towEdge',tow,pull)+grow('tow',tow,pull)+(pull>=1&&w>0?flow(tow,t,60):'');
-    c+=arrow(eye-54,104,eye-84,104)+arrow(eye+94,104,eye+122,104);
+    // Fiber runs from a fixed spool through the bath on the carriage. All of it moves at the speed of the mandrel surface.
+    const route=web([[574,28,16,-1],[eye+58,30,7,-1],[eye+34,64,7,1],[eye+7,30,7,-1],[eye,payout],[contact-bow,y]]);
+    const [,entry,dip,exit,ring]=route.at,lay=n=>Math.min(n,helical)*Math.hypot(around,105)+Math.max(0,n-helical)*around;
+    const lead=step===0?route.length*on(0,.05,.9):route.length+lay(wound),reached=Math.min(lead,route.length);
+    let c=rect('steel',8,88,584,5,1)+rect('steel',571,28,6,60)+spool(574,28,16,-lead/(TAU*16));
+    c+=rect('steel',eye+56,30,4,56)+rect('steel',eye+5,30,4,56)+rect('steel',eye-44,84,118,13,2);
+    c+=rect('bath',eye+13,46,57,36,2)+rect('stream',eye+15,56,53,24,1,{opacity:.68});
+    c+=arrow(eye-50,104,eye-76,104,rate<0||!rate?'push':'pushFaint')+arrow(eye+80,104,eye+106,104,rate>0||!rate?'push':'pushFaint');
+    c+=trace('fiber supply',route.cut(0,Math.min(dip,reached)))+'<g style="'+colors+'">'+trace('wetTow',route.cut(dip,Math.min(ring,reached)));
+    // Below the payout ring the band turns flat against the mandrel.
+    const q=seg(reached,ring,route.length),half=band*1.03*Math.hypot(1,rate/around)/2;
+    if(q>0){
+      const x=mix(eye,contact-bow,q),depth=mix(payout,y,q),w=mix(2.5,half,q);
+      c+=ribbon([[eye-2.5,payout],[x-w,depth]],[[eye+2.5,payout],[x+w,depth]]);
+    }
+    c+='</g>'+flow(route.cut(0,reached),lead,'long');
+    // One spoke each, because a cross would seem to turn backward at this speed.
+    c+=[[58,30,entry,-1],[34,64,dip,1],[7,30,exit,-1]].map(([x,top,at,way])=>circle('steel',eye+x,top,7)+
+      group(line('spoke',0,0,0,-5),{x:eye+x,y:top,turn:way*rolled(lead,at,7)*360})).join('');
+    c+=rect('steel',eye-9,payout-10,18,10,3);
     o+=group(c,{fade:supply});
   }
-  if(oven>0)o+=group(rect('oven',44,178,450,146,6)+heat(60,322,420,14,t)+heat(60,212,420,14,t+3),{fade:oven});
-  if(step===0)o+=label(356,48,'Resin bath',eye+122,62,'start')+(p>.7?label(262,158,'Impregnated tow',eye-9,164,'start'):'');
-  if(step===1)o+=words(18,40,'Traversing carriage','start')+words(270,312,'Rotating mandrel');
-  if(step===2)o+=p<.55?words(270,312,'Helical windings cross over'):words(270,312,'Hoop windings lie side by side');
-  if(step===3)o+=p<.66?words(270,160,'Oven cure'):words(270,196,away<1?'Withdraw the mandrel':'Mandrel removed')+(right<416?label(472,316,'Hollow part',418,y+8,'start'):'');
+  if(oven>0)o+=group(rect('oven',84,188,372,114,6)+heat(100,300,340,12,t)+heat(100,224,340,12,t+3),{fade:oven});
+  if(step===0)o+=label(262,62,'Resin bath',eye+66,64,'start')+words(574,66,'Fiber','middle','small')+(p>.88?label(190,168,'Impregnated tow',eye+5,160,'start'):'');
+  if(step===1)o+=words(8,36,'Traversing\ncarriage','start')+words(270,333,'Rotating mandrel');
+  if(step===2)o+=words(270,333,wound<helical?'Helical windings cross over':'Hoop windings lie side by side');
+  if(step===3)o+=p<.6?words(270,174,'Oven cure'):words(270,174,away<1?'Withdraw the mandrel':'Mandrel removed')+(right<face?label(462,190,'Hollow part',face+2,y-10,'start'):'');
   return o;
 }
 
@@ -451,36 +555,39 @@ function pultrusion({step,t,on}){
   // The saw reaches the far face at phase zero. Its clamp tracks the same point on the profile.
   const now=cutting-first,phase=now-Math.round(now/cycle)*cycle;
   const since=phase<0?phase+cycle:phase;
-  const mats=[[[62,82],[82,y-3]],[[62,232],[82,y+3]]],faces=[[[252,112],[268,y-4]],[[252,218],[268,y+4]]];
-  // The leading end of the material, station by station.
-  const lead=step===0?mix(30,134,on(0,.25,1)):step===1?mix(134,226,on(1,0,.9)):
-    step===2?mix(226,exit,on(2,.1,1)):step===3?exit+v*pulling:saw+v*since;
+  // One pull moves everything. "moved" is how far the front of the material has come, station by station.
+  const moved=-14+122*on(0,.05,1)+92*on(1)+(exit-226)*on(2)+v*(pulling+cutting);
+  const lead=step===4?saw+v*since:26+moved;
+  // Mats and surfacing material unwind and join the rovings along a smooth curve.
+  const joins=(x,top,rad,bend,at)=>[1,-1].map(k=>web([[x,y+k*(top-y),rad,k],[bend,y-k*18,14,-k],[at,y-k*4]]));
+  const mats=joins(50,84,16,92,106),faces=joins(243,114,14,271,278);
+  const joined=(cls,q,at)=>run(cls,q,0,q.length,q.length+26+moved-at);
   const ghost=k=>step>=k?1:.32;
   let o='<defs><linearGradient id="cureZone" gradientUnits="userSpaceOnUse" x1="326" y1="0" x2="412" y2="0"><stop class="resinStop"/><stop offset="1" class="curedStop"/></linearGradient></defs>';
   // Creels.
   o+=rect('dry',12,96,24,52)+rect('dry',12,182,24,52)+list(5,i=>line('strand',12,104+i*9,36,98+i*9)+line('strand',12,190+i*9,36,184+i*9));
-  const mat=on(0,.05,.5);
-  o+=trace('fiber wide',[[24,148],[24,y],[24,182]])+mats.map(q=>feed('fiber wide',q,mat,t)).join('')+spool(50,84,16,t*.25)+spool(50,230,16,-t*.25);
+  const matTurns=(moved+14)/(TAU*16);
+  o+=trace('fiber wide',[[24,148],[24,y],[24,182]])+mats.map(q=>joined('fiber wide',q,106)).join('')+spool(50,84,16,matTurns)+spool(50,2*y-84,16,-matTurns);
   // Stations.
   o+=rect('steel',108,y-15,22,30)+rect('steel',124,y-26,7,52);
   o+=group(rect('bath',150,y-22,72,44,2)+rect('stream',154,y-18,64,36,1,{opacity:.55})+(step===1?list(12,i=>{
     const q=(t*.9+i/12)%1,up=i%2?1:-1;return circle('tank',160+(i%6)*11,y+up*mix(17,5,q),2,{opacity:1-q})}):''),{fade:ghost(1)});
   // Surfacing material, preformer and die.
-  const surf=on(2,.02,.29);
-  o+=group(faces.map(q=>feed('film',q,step>2?1:surf,t)).join('')+spool(243,114,14,step>1?t*.25:0,'filmRoll')+spool(243,216,14,step>1?-t*.25:0,'filmRoll')+
+  const faceTurns=Math.max(0,moved+26-278+faces[0].length)/(TAU*14);
+  o+=group(faces.map(q=>joined('film',q,278)).join('')+spool(243,114,14,faceTurns,'filmRoll')+spool(243,2*y-114,14,-faceTurns,'filmRoll')+
     rect('steel',280,y-17,46,34)+rect('die',326,y-21,90,42)+rect('dieGap',280,y-5,136,10),{fade:ghost(2)});
   // Keep a single continuous profile through the guides, bath, die and puller.
-  o+=line('fiber core',26,y,Math.min(lead,152),y);
+  if(lead>26)o+=line('fiber core',26,y,Math.min(lead,152),y);
   if(lead>152)o+=line('resinLine core',152,y,Math.min(lead,326),y);
   if(lead>326)o+=line('coreEdge',326,y,lead,y)+line('core',326,y,lead,y,{stroke:'url(#cureZone)'});
-  o+=flow([[26,y],[lead,y]],t,v);
+  if(lead>26)o+=flow([[26,y],[lead,y]],moved);
   if(step>=2)o+=group(heat(328,y-24,86,6,t)+heat(328,y+50,86,6,t+2),{fade:step===2?1:.5});
   // Pull blocks grip the cured profile.
-  const grip=on(3,.12,.28),gap=mix(9,0,grip),run=v*(Math.max(0,pulling-.12*pullSeconds)+cutting);
+  const grip=on(3,.12,.28),gap=mix(9,0,grip),belt=v*(Math.max(0,pulling-.12*pullSeconds)+cutting);
   const block=side=>{
     const c=y+side*(21+gap),track=[];
     for(let i=0;i<10;i++){
-      const s=(i*13.2+run)%132;
+      const s=(i*13.2+belt)%132;
       // Position on a belt with two straight runs and two rounded ends. The inner run moves with the profile.
       const [bx,by]=s<42.9?[437+s,side*-13]:s<66?[480+7*Math.sin((s-42.9)/23.1*Math.PI),side*-13*Math.cos((s-42.9)/23.1*Math.PI)]:s<108.9?[480-(s-66),side*13]:[437-7*Math.sin((s-108.9)/23.1*Math.PI),side*13*Math.cos((s-108.9)/23.1*Math.PI)];
       track.push(rect('tread',bx-4,c+by-2.5,8,5,1));
@@ -522,6 +629,8 @@ function resinTransfer({step,p,t,on,smooth}){
   o+=shape('tool',[[240,262],[280,262],[305,322],[405,322],[430,262],[470,262],[470,356],[240,356]]);
   const hot=step===3?on(3,.08,.22):step===4?1-on(4,0,.4):0,coils=[[268,276],[274,291],[280,306],[287,321],...Array.from({length:8},(_,i)=>[304+i*14.6,333]),[423,321],[430,306],[436,291],[442,276]];
   o+=coils.map(([x,y])=>circle('coil',x,y,4.6,blend('matrix','heat',hot))).join('');
+  // Ejector pins lift the finished part.
+  o+=[326,384].map(x=>bore(x-2.5,322,5,34)+rect('steel',x-2,322-70*eject,4,34+40*eject)).join('');
   // Reinforcement, wetted outward from the injector.
   const material=part('dry',0,1)+(fill>0?part('wet',.5-fill*.5,.5+fill*.5,blend('resin','ply-hi',cured)):'')+
     trace('strand',section(outer.map(([x,y],i)=>[(x+inner[i][0])/2,(y+inner[i][1])/2+place]),marks,0,1));
@@ -529,25 +638,29 @@ function resinTransfer({step,p,t,on,smooth}){
   if(hot)o+=heat(296,354,118,6,t,hot);
   // Upper mold, vent, injector and mixing head move together.
   const top=[[240,212],[470,212],[470,262],[452,262],[452,250],[422,250],[397,310],[313,310],[288,250],[258,250],[258,262],[240,262]].map(([x,y])=>[x,y+up]);
-  o+=shape('tool',top)+bore(442,212+up,7,38);
+  o+=shape('tool',top)+bore(442,212+up,7,38)+bore(261,212+up,7,38);
   const flowing=step===2&&fill<1,charged=on(2,0,.12),sealed=on(3,0,.08);
-  o+=rect('steel',348,168+up,14,44)+bore(352,168+up,6,142)+(charged>0&&cured<1?rect('stream',352.5,168+up,5,142*on(2,.12,.22)):'')+rect('steel',328,150+up,54,18,2);
+  o+=rect('steel',348,168+up,14,44)+bore(352,168+up,6,142)+(charged>0?rect('stream',352.5,168+up,5,142*on(2,.12,.22),0,blend('resin','ply-hi',cured)):'')+rect('steel',328,150+up,54,18,2);
   // Containers and supply lines.
-  const head=159+up,resin=[[62,316],[92,316],[92,head-4],[328,head-4]],catalyst=[[136,316],[116,316],[116,head+26],[312,head+26],[312,head+4],[328,head+4]];
-  o+=rect('bath',20,276,158,80,2)+rect('tank',32,288,30,56,1)+rect('catalyst',136,298,24,40,1);
+  // Rigid pipes rise from the containers. Flexible hoses follow the mixing head as the mold opens and closes.
+  const head=159+up,resin=[[62,316],[92,316],[92,92],...hose([215,92],[328,head-4],131)],catalyst=[[136,316],[116,316],[116,132],...hose([215,132],[328,head+4],141)];
+  o+=rect('bath',20,276,158,80,2)+[[32,288,30,56,'resin'],[136,298,24,40,'c4']].map(([x,y,w,h,color])=>{
+    const used=h*.45*fill;
+    return rect('bore',x,y,w,h,1)+rect('stream',x+.5,y+used,w-1,h-used-.5,1,{style:'fill:var(--'+color+')'})+rect('outline',x,y,w,h,1);
+  }).join('');
   o+=trace('hose',resin)+trace('hose',catalyst);
   if(flowing)o+=feed('resinLine thinLine',resin,charged,t,70)+feed('catalystLine',catalyst,charged,t,70);
   else if(charged)o+=trace('resinLine thinLine',resin)+trace('catalystLine',catalyst);
-  if(flowing)o+=arrow(104,250,104,214)+arrow(180,head-18,212,head-18)+arrow(180,head+42,212,head+42);
+  if(flowing)o+=arrow(104,250,104,214)+arrow(128,80,160,80)+arrow(122,147,148,147);
   if(step===1&&closed<1&&p>.05)o+=arrow(222,196+up,222,228+up)+arrow(484,196+up,484,228+up);
   // Air leaves through the vent. Then the ports are closed.
-  if(flowing&&fill>0)o+=list(5,i=>{const q=(t*.8+i/5)%1;return circle('air',445.5,240-q*62,2.4,{opacity:1-q})});
-  if(sealed>0&&step<4)o+=rect('plug',440,mix(192,207,sealed),11,9,2)+rect('plug',346,mix(158,171,sealed),18,7,2);
+  if(flowing&&fill>0)o+=list(5,i=>{const q=(t*.8+i/5)%1;return [445.5,264.5].map(x=>circle('air',x,240-q*62,2.4,{opacity:1-q})).join('')});
+  if(sealed>0&&step<4)o+=rect('plug',440,mix(192,207,sealed),11,9,2)+rect('plug',259,mix(192,207,sealed),11,9,2)+rect('plug',346,mix(158,171,sealed),18,7,2);
   if(step===0)o+=label(228,240+place,'Reinforcement',262,256+place,'end')+label(488,130,'Upper\nmold',462,112,'start')+label(488,300,'Lower\nmold',462,320,'start');
   if(step===1)o+=label(400,24+(closed*70),'Mixing head',376,152+up,'start')+label(504,120+closed*60,'Vent',449,214+up,'start');
-  if(step===2)o+=words(250,head-13,'Resin')+words(262,head+48,'Catalyst')+words(8,226,'Through\npump','start')+label(490,180,'Vent',449,216,'start')+label(400,130,'Resin injector',360,190,'start');
+  if(step===2)o+=words(168,85,'Resin','start')+words(154,152,'Catalyst','start')+words(8,226,'Through\npump','start')+label(490,180,'Vent',449,216,'start')+label(400,130,'Resin injector',360,190,'start');
   if(step===3)o+=label(476,300,'Heating\narrangement',446,292,'start')+label(486,186,'Ports\nsealed',452,211,'start');
-  if(step===4&&p>.5)o+=label(486,236,'Finished\npart',440,256+place,'start');
+  if(step===4&&p>.5)o+=label(486,236,'Finished\npart',440,256+place,'start')+label(486,330,'Ejector pins',386,306,'start');
   return o;
 }
 
@@ -580,9 +693,12 @@ function diffusionBonding({step,p,t,on,smooth}){
     if(step===1)o+=words(250,310,'Stack at the required angles');
     else{
       const show=on(2,0,.12);
-      o+=group(path('bag','M112 '+(base+4)+'C118 206 128 180 148 172L246 134C300 126 440 126 458 142C474 156 474 200 476 '+(base-38)+'L366 '+(base+6)+'Z')+
-        path('hoseWide','M462 150C500 120 520 120 540 120')+circle('dial',560,120,20)+line('hand',560,120,560+13*Math.sin(-2+3*on(2,.05,.4)),120-13*Math.cos(-2+3*on(2,.05,.4))),{fade:show});
-      if(binder>0&&show>=1)o+=vapor(170,196,220,12,t,.9*Math.min(1,binder*3))+list(6,i=>{const q=(t*.7+i/6)%1;return circle('vapor',mix(462,540,q),mix(150,120,Math.sqrt(q)),2.6)});
+      // The vacuum pulls the bag down onto the stack.
+      const pump=smooth(2,.08,.4),loose=[118,206,128,180,148,172,246,134,300,126,440,126,458,142,474,156,474,200,476,224],tight=[140,258,142,190,147,181,248,140,300,140,440,140,453,141,457,150,456,212,476,224];
+      const b=loose.map((a,i)=>r(mix(a,tight[i],pump))),port=[mix(466,456,pump),mix(150,160,pump)],pipe=hose(port,[540,120],98);
+      o+=group(path('bag','M112 266C'+b.slice(0,6)+'L'+b.slice(6,8)+'C'+b.slice(8,14)+'C'+b.slice(14)+'L366 268Z')+
+        trace('hoseWide',pipe)+circle('dial',560,120,20)+line('hand',560,120,560+13*Math.sin(-2+3*pump),120-13*Math.cos(-2+3*pump)),{fade:show});
+      if(binder>0&&show>=1)o+=vapor(170,196,220,12,t,.9*Math.min(1,binder*3))+list(6,i=>{const [x,y]=pick(pipe,measure(pipe),(t*.7+i/6)%1);return circle('air',x,y,2)});
       o+=label(200,84,'Vacuum bag',250,132)+words(560,88,'Vacuum')+words(250,326,'Heat drives out the binder');
     }
   }
@@ -618,15 +734,18 @@ function hotPressing({step,p,t,on,smooth}){
   let o='';
   const tapeColor=x=>blend('resin','comp',.35+.65*x);
   if(step<2){
-    const dry=[[80,160],[79,66],[88,57],[176,57],[186,70],[239,186]],wet=[[239,186],[248,190],[257,186],[308,70],[318,57],[450,58]];
-    const a=on(0,.03,.42),b=on(0,.46,1),wind=on(1,.02,.95),turn=step===1?t*.35:0;
+    // The drum pulls the tow through at a steady speed and grows as the tape builds up.
+    const threaded=drum=>web([[80,160],[88,66,9],[176,66,9],[248,180,9,-1],[318,66,9],[450,97,drum]]);
+    const base=threaded(38),[,r1,r2,dip,r4]=base.at,end=base.length,lead=end*on(0,.03,1)+470*on(1);
+    const roll=reel(38,6,lead-end),route=threaded(roll.rad),wetted=r2+(dip-r2)*.66;
     o+=fiberPack(40,160,80,72);
     o+=rect('slurry',196,138,104,94)+list(26,i=>circle('grainA',202+92*scatter(i)+3*Math.sin(t*1.5+i),146+78*scatter(i+30)+3*Math.cos(t*1.2+i),1.8))+
       shape('steel',[[184,110],[196,110],[196,232],[300,232],[300,110],[312,110],[312,244],[184,244]]);
-    o+=feed('fiber',dry,a,t)+(b>0?grow('coated',wet,b)+feed('fiber thinLine',wet,b,t):'');
-    o+=roller(88,66,9,a>=1?t:0)+roller(176,66,9,a>=1?t:0)+roller(248,180,9,b>=1?-t:0)+roller(318,66,9,b>=1?t:0);
-    o+=rect('steel',352,22,20,30)+rect('steel',352,62,20,30);
-    o+=(wind>0?circle('slurry',450,97,38+wind*10,tapeColor(wind))+circle('ring',450,97,38+wind*7)+circle('ring',450,97,38+wind*3):'')+circle('steel',450,97,38)+roller(450,97,22,turn);
+    const coat=route.cut(wetted,Math.min(end,lead));
+    o+=(coat.length?trace('coated',coat):'')+run('fiber',route,0,end,lead);
+    o+=roller(88,66,9,rolled(lead,r1,9))+roller(176,66,9,rolled(lead,r2,9))+roller(248,180,9,-rolled(lead,dip,9))+roller(318,66,9,rolled(lead,r4,9));
+    o+=rect('steel',352,20,20,29)+rect('steel',352,64,20,28);
+    o+=(lead>end?circle('slurry',450,97,roll.rad,tapeColor(1))+list(Math.floor((roll.rad-38)/3),i=>circle('ring',450,97,40+i*3)):'')+circle('steel',450,97,38)+roller(450,97,22,roll.turns);
     if(step===1)o+=heat(395,172,110,7,t,on(1,.15,.3));
     if(step===0)o+=words(80,258,'Fibers')+words(248,272,'Glass slurry tank')+words(248,300,'powder, solvent and binder','middle','minor');
     else o+=words(450,202,'Glass impregnated\nfiber tape')+words(450,250,'wound and dried','middle','minor');
@@ -640,15 +759,19 @@ function hotPressing({step,p,t,on,smooth}){
   }
   if(step===3){
     const out=smooth(3,.25,.95),hot=on(3,.05,.2);
-    o+=rect('steel',190,52,220,34,2)+rect('steel',190,238,220,34,2);
-    for(let i=0;i<3;i++)o+=rect('tape',212,100+i*43,176,24,0,blend('comp','matrix',out*.35))+list(7,j=>circle('fiberEnd',212+176*(j+.5)/7,112+i*43,6));
-    o+=heat(206,236,188,8,t,hot)+heat(424,250,40,3,t,hot)+heat(136,250,40,3,t+1,hot)+vapor(214,108,60,5,t,hot*(1-out))+vapor(326,150,60,5,t+2,hot*(1-out))+vapor(260,196,90,6,t+4,hot*(1-out));
-    o+=words(300,304,'Binder burnout')+words(300,330,'500 °C');
+    // The tapes rest on each other between two plates, and the binder escapes as gas from their edges.
+    o+=rect('oven',140,84,320,206,6,{opacity:hot})+rect('steel',190,238,220,30,2)+rect('steel',190,124,220,30,2);
+    for(let i=0;i<3;i++)o+=rect('tape',212,154+i*28,176,28,0,blend('comp','matrix',out*.35))+list(7,j=>circle('fiberEnd',212+176*(j+.5)/7,168+i*28,6));
+    o+=heat(150,284,300,10,t,hot)+[182,392].map((x,k)=>list(12,i=>{
+      const q=(t*.4+scatter(i+k*20))%1,side=k?1:-1;
+      return circle('vapor',x+(k?0:26)+side*(6+30*Math.sqrt(q)),160+72*scatter(i+k*20+7)-46*q*q,2+3*q,{opacity:Math.sin(q*Math.PI)*.8*hot*(1-out)});
+    })).join('');
+    o+=words(300,314,'Binder burnout')+words(300,338,'500 °C');
   }
   if(step===4){
-    const lower=smooth(4,.05,.25),press=smooth(4,.28,.66),h=mix(22,15,press),gap=mix(8,0,press),top=262-3*h-2*gap,face=mix(134,top,lower);
+    const lower=smooth(4,.05,.25),press=smooth(4,.28,.66),h=mix(24,15,press),top=262-3*h,face=mix(134,top,lower);
     o+=shape('steel',[[110,96],[140,96],[140,262],[270,262],[270,96],[300,96],[300,290],[110,290]]);
-    for(let i=0;i<3;i++){const y=262-(i+1)*h-i*gap;o+=rect('tape',142,y,126,h,0,blend('comp','ply-hi',press))+list(5,j=>circle('fiberEnd',142+126*(j+.5)/5,y+h/2,5))}
+    for(let i=0;i<3;i++){const y=262-(i+1)*h;o+=rect('tape',142,y,126,h,0,blend('comp','ply-hi',press))+list(5,j=>circle('fiberEnd',142+126*(j+.5)/5,y+h/2,5))}
     o+=rect('punch',142,face-124,126,124);
     const hot=on(4,.12,.3)*(1-on(4,.68,.76));
     o+=heat(74,276,32,3,t,hot)+heat(304,276,32,3,t+1,hot);
@@ -665,11 +788,20 @@ function hotPressing({step,p,t,on,smooth}){
 }
 
 // Low-pressure carbonization, the flow chart on slides 22 and 23 with a magnified view of the material.
+const cloth={x:26,w:190,rows:5,h:28,bottom:304};
+const warpAt=(i,j)=>[cloth.x+cloth.w*(j+.5)/6,cloth.bottom-cloth.h*(i+.5)+(j%2^i%2?6.5:-6.5)];
+// Pores form in the matrix, so keep them clear of the fiber bundles. depth runs from 0 at the surface to 1 at the center.
+const pores=Array.from({length:34},(_,i)=>{
+  const {x,w,rows,h,bottom}=cloth,cy=bottom-6-(rows*h-12)*((i+.5)/34),rx=4+5*scatter(i+60);
+  const hits=cx=>Array.from({length:rows*6},(_,k)=>warpAt(Math.floor(k/6),k%6)).some(([a,b])=>((cx-a)/(9.5+rx))**2+((cy-b)/(4.7+rx*.6))**2<1);
+  let cx,k=0;
+  do cx=x+9+(w-18)*scatter(i+3+k*97);while(hits(cx)&&++k<40);
+  return {cx,cy,rx,depth:Math.min(cx-x,x+w-cx,bottom-cy,cy-bottom+rows*h)/(rows*h/2)};
+});
 function carbonization({step,p,t,on,smooth}){
   const cycles=3,run=on(3,.02,.94)*cycles,cycle=Math.min(cycles-1,Math.floor(run)),part=run-cycle;
   // Within a cycle, resin fills the pores, then pyrolysis turns it to carbon and leaves smaller pores.
   const filling=step===3&&part<.48,converted=ease(seg(part,.55,.92));
-  const filled=step===3?seg(part,.08,.42)*(1-converted):0;
   const size=step<2?0:step===2?smooth(2,.3,.95):Math.pow(.62,cycle+converted);
   const char=step<2?0:step===2?smooth(2,.15,.9):1;
   const active=step===0?0:step===1?1:step===2||(step===3&&!filling)?2:step===3?5:p<.5?3:4;
@@ -679,7 +811,7 @@ function carbonization({step,p,t,on,smooth}){
     arrow(320,88,320,150,'chartArrow')+arrow(280,150,280,88,'chartArrow');
   if(run===cycles)o+=label(388,120,'After three cycles',366,64,'start');
   // Magnified cross section: woven graphite cloth in a matrix.
-  const x=26,w=190,rows=5,h=28,bottom=304,shown=step===0?1:rows,shrink=1-.05*char;
+  const {x,w,rows,h,bottom}=cloth,shown=step===0?1:rows,shrink=1-.05*char;
   const cured=smooth(1,.65,.84),trim=smooth(1,.85,.99),matrixStyle=char>0?blend('ply-hi','carbon',char):blend('resin','ply-hi',cured);
   let view='';
   if(step===1){
@@ -691,20 +823,25 @@ function carbonization({step,p,t,on,smooth}){
     const wet=step===0?on(0,.25,.95):1,wave=Array.from({length:33},(_,j)=>[x+j*w/32,y+h/2+6*Math.sin(j/32*Math.PI*6+(i%2)*Math.PI)]);
     const extra=step===1?7*(1-trim):0;
     view+=group(rect('paperFill',x-extra,y,w+extra*2,h)+rect('matrixFill',x-extra,y,(w+extra*2)*wet,h,0,matrixStyle)+trace('weft',wave)+
-      list(6,j=>node('ellipse','warp',{cx:x+w*(j+.5)/6,cy:y+h/2+(j%2^i%2?6.5:-6.5),rx:9,ry:4.2})),{fade:seg(drop,0,.2)});
+      list(6,j=>{const [cx,cy]=warpAt(i,j);return node('ellipse','warp',{cx,cy:cy+y+h*(i+1)-bottom,rx:9,ry:4.2})}),{fade:seg(drop,0,.2)});
   }
   if(step===1&&trim>0&&trim<1)view+=[x,x+w].map(a=>line('cutLine',a,150,a,150+170*trim)).join('');
-  if(size>0)view+=list(34,i=>{
-    const cx=x+8+(w-16)*scatter(i+3),cy=bottom-6-(rows*h-12)*((i+.5)/34),rx=(4+5*scatter(i+60))*Math.sqrt(size),ry=rx*.6;
-    return node('ellipse','pore',{cx,cy,rx,ry})+(filled>0?node('ellipse','poreFill',{cx,cy,rx,ry,opacity:filled}):'');
-  });
+  if(size>0)view+=pores.map(({cx,cy,rx,depth})=>{
+    const o={cx,cy,rx:rx*Math.sqrt(size),ry:rx*.6*Math.sqrt(size)},resin=step===3?seg(part,.1+.2*depth,.2+.2*depth)*(1-converted):0;
+    return node('ellipse','pore',o)+(resin>0?node('ellipse','poreFill',{...o,opacity:resin}):'');
+  }).join('');
   const coat=step===4?smooth(4,.05,.42):0,seal=step===4?smooth(4,.55,.92):0,top=bottom-rows*h;
   if(coat)view=rect('coating',x-7*coat,top-7*coat,w+14*coat,rows*h+14*coat,3)+view;
   if(seal)view=rect('sealant',x-11*seal,top-11*seal,w+22*seal,rows*h+22*seal,5)+view;
+  // The part soaks in a bath of furfuryl alcohol, which is drained before pyrolysis.
+  const bath=filling?seg(part,0,.09)*(1-seg(part,.41,.48)):0;
+  if(bath){
+    const level=mix(bottom,top-10,bath);
+    o+=group(rect('stream',x-9,level,w+18,bottom-level,0,{opacity:.6})+rect('tool',x-16,bottom,w+32,10)+rect('tool',x-16,150,9,154)+rect('tool',x+w+7,150,9,154),{fade:Math.min(1,bath*3)});
+  }
   o+=group(view,{x:(x+w/2)*(1-shrink),y:bottom*(1-shrink),scale:shrink});
   const firing=step===2?on(2,.05,.2):step===3&&!filling?1-converted:0;
   if(firing)o+=heat(20,326,200,9,t,firing)+(size<1||step===3?vapor(40,top+20,160,9,t,firing*.9):'');
-  if(filling)o+=list(9,i=>{const q=(t*.9+scatter(i))%1;return circle('tank',x+w*scatter(i+12),mix(top-34,top+4,q),2.6,{opacity:Math.sin(q*Math.PI)})});
   if(step===0)o+=label(330,284,'Graphite cloth\nsoaked with resin',214,290,'start');
   if(step===1)o+=words(250,268,p<.65?'Cloth layers\nin a mold':p<.85?'Curing':p<.99?'Trimming':'Cured and trimmed','start');
   if(step===2)o+=words(250,262,'1000–1500 °C\nin nitrogen or argon','start')+(p>.55?words(250,312,'Shrinkage leaves pores','start','minor'):'');
@@ -723,11 +860,11 @@ return {
   handLayup:{height:340,seconds:[7,7,11,7],draw:handLayup},
   sprayUp:{height:340,seconds:[5,9,7,5],draw:sprayUp},
   prepregLine:{height:340,seconds:[6,6,6,7,12,6,10],draw:prepregLine},
-  filamentWinding:{height:340,seconds:[5,6,13,9],draw:filamentWinding},
+  filamentWinding:{height:340,seconds:[5,7,18,10],draw:filamentWinding},
   pultrusion:{height:310,seconds:[6,5,8,pullSeconds,cutSeconds],draw:pultrusion},
   resinTransfer:{height:370,seconds:[6,6,9,6,6],draw:resinTransfer},
   diffusionBonding:{height:340,seconds:[7,7,7,8,6],draw:diffusionBonding},
-  hotPressing:{height:350,seconds:[7,6,6,6,10],draw:hotPressing},
+  hotPressing:{height:350,seconds:[8,6,6,6,10],draw:hotPressing},
   carbonization:{height:340,seconds:[5,7,7,14,7],draw:carbonization}
 };
 })();
